@@ -11,7 +11,16 @@
 
 set -eu
 
-PLUGINNAME="mammotion-mower"
+# The base name never changes; only the directory path may carry a LoxBerry
+# suffix (e.g. mammotion-mower_ac3) when multiple plugin instances exist.
+BASENAME="mammotion-mower"
+
+# LoxBerry installs this script as
+#   /opt/loxberry/system/daemons/plugins/<PLUGINDIR>
+# where PLUGINDIR may carry a uniqueness suffix (_ac3, _b7f, …).
+# Derive it from $0 so all constructed paths stay consistent regardless of
+# what LoxBerry chose as the install folder.
+PLUGINNAME="$(basename "$0")"
 
 # At boot, loxberry.service invokes us as root with no env. Source
 # /etc/environment to pick up LBHOMEDIR and friends — LoxBerry's installer
@@ -36,10 +45,10 @@ if [ -z "${LBHOMEDIR:-}" ]; then
 fi
 
 DAEMON_USER="loxberry"
-DAEMON_PATH="${LBHOMEDIR}/bin/plugins/${PLUGINNAME}/${PLUGINNAME}.py"
+DAEMON_PATH="${LBHOMEDIR}/bin/plugins/${PLUGINNAME}/${BASENAME}.py"
 LOGDIR="${LBHOMEDIR}/log/plugins/${PLUGINNAME}"
 DATADIR="${LBHOMEDIR}/data/plugins/${PLUGINNAME}"
-PIDFILE="${LOGDIR}/${PLUGINNAME}.pid"
+PIDFILE="${LOGDIR}/${BASENAME}.pid"
 VENV_PYTHON="${DATADIR}/venv/bin/python3"
 SYSTEM_PYTHON="${PYTHON_BIN:-/usr/bin/python3}"
 
@@ -58,14 +67,14 @@ is_running() {
 
 start_daemon() {
     if is_running; then
-        echo "$PLUGINNAME is already running (PID $(cat "$PIDFILE"))."
+        echo "$BASENAME is already running (PID $(cat "$PIDFILE"))."
         return 0
     fi
     if [ ! -f "$DAEMON_PATH" ]; then
         echo "Daemon not found: $DAEMON_PATH" >&2
         return 1
     fi
-    echo "Starting $PLUGINNAME daemon..."
+    echo "Starting $BASENAME daemon..."
 
     export LBHOMEDIR="$LBHOMEDIR"
     export LBPBINDIR="$LBHOMEDIR/bin/plugins/$PLUGINNAME"
@@ -101,19 +110,19 @@ start_daemon() {
         echo "Started (PID $(cat "$PIDFILE"))."
     else
         rm -f "$PIDFILE"
-        echo "Daemon exited immediately; check $LOGDIR/${PLUGINNAME}.log and $LOGDIR/daemon-stderr.log" >&2
+        echo "Daemon exited immediately; check $LOGDIR/${BASENAME}.log and $LOGDIR/daemon-stderr.log" >&2
         return 1
     fi
 }
 
 stop_daemon() {
     if [ ! -f "$PIDFILE" ]; then
-        echo "$PLUGINNAME is not running."
+        echo "$BASENAME is not running."
         return 0
     fi
     PID="$(cat "$PIDFILE" 2>/dev/null || true)"
     if [ -n "${PID:-}" ] && kill -0 "$PID" 2>/dev/null; then
-        echo "Stopping $PLUGINNAME daemon (PID $PID)..."
+        echo "Stopping $BASENAME daemon (PID $PID)..."
         kill "$PID" 2>/dev/null || true
         for _ in 1 2 3 4 5 6 7 8 9 10; do
             if ! kill -0 "$PID" 2>/dev/null; then
@@ -122,7 +131,7 @@ stop_daemon() {
             fi
             sleep 1
         done
-        echo "$PLUGINNAME did not stop within 10 seconds; sending SIGKILL." >&2
+        echo "$BASENAME did not stop within 10 seconds; sending SIGKILL." >&2
         kill -9 "$PID" 2>/dev/null || true
     fi
     rm -f "$PIDFILE"
@@ -134,9 +143,9 @@ case "${1:-start}" in
     restart) stop_daemon || true; start_daemon ;;
     status)
         if is_running; then
-            echo "$PLUGINNAME is running (PID $(cat "$PIDFILE"))."
+            echo "$BASENAME is running (PID $(cat "$PIDFILE"))."
         else
-            echo "$PLUGINNAME is not running."
+            echo "$BASENAME is not running."
             exit 1
         fi
         ;;

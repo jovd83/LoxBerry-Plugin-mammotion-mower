@@ -14,10 +14,21 @@
 
 set -u
 
-PLUGINNAME="mammotion-mower"
+BASENAME="mammotion-mower"
 LBHOMEDIR="${LBHOMEDIR:-/opt/loxberry}"
-HTMLAUTHDIR="$LBHOMEDIR/webfrontend/htmlauth/plugins/$PLUGINNAME"
-DATADIR="$LBHOMEDIR/data/plugins/$PLUGINNAME"
+
+# LoxBerry installs the bin file before running postinstall. Use it to find
+# the actual plugin folder name, which may carry a suffix (_ac3, _b7f, …)
+# when more than one instance of this plugin was ever installed.
+_found_bin=$(find "$LBHOMEDIR/bin/plugins" -name "${BASENAME}.py" -maxdepth 2 2>/dev/null | head -1)
+if [ -n "$_found_bin" ]; then
+    PLUGINDIR="$(basename "$(dirname "$_found_bin")")"
+else
+    PLUGINDIR="$BASENAME"
+fi
+
+HTMLAUTHDIR="$LBHOMEDIR/webfrontend/htmlauth/plugins/$PLUGINDIR"
+DATADIR="$LBHOMEDIR/data/plugins/$PLUGINDIR"
 VENVDIR="$DATADIR/venv"
 STANDALONE_DIR="$DATADIR/python-standalone"
 

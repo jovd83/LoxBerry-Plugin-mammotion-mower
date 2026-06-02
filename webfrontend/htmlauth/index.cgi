@@ -16,7 +16,7 @@ use LoxBerry::System;
 use LoxBerry::Web;
 
 my $cgi      = CGI->new;
-my $version  = "1.0.1";
+my $version  = "1.0.2";
 my $cfgfile  = "$lbpconfigdir/default.json";
 my $cfgobj   = LoxBerry::JSON->new();
 my $cfg      = -f $cfgfile ? $cfgobj->open(filename => $cfgfile) : {};
@@ -83,10 +83,11 @@ if ($cgi->request_method eq "POST" && defined $cgi->param("save")) {
         $saved = 1;
         chmod 0600, $cfgfile;
 
-        # Restart the daemon. Derive the path from $lbhomedir (exported by
-        # LoxBerry::System) instead of hardcoding the install root; redirect
-        # subshell output to a log file or it leaks into the HTTP response.
-        my $daemon = "$lbhomedir/system/daemons/plugins/mammotion-mower";
+        # Restart the daemon. Use $lbpplugindir (LoxBerry::System) for the
+        # folder name — it carries any uniqueness suffix LoxBerry assigned
+        # (e.g. mammotion-mower_ac3) so the path is always correct regardless
+        # of how many times the plugin was installed.
+        my $daemon = "$lbhomedir/system/daemons/plugins/$lbpplugindir";
         if (-x $daemon) {
             system("$daemon restart >>'$lbplogdir/daemon-restart.log' 2>&1");
         }

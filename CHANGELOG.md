@@ -11,6 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 ### Removed
 
+## [1.0.2] - 2026-06-02
+
+### Fixed
+- `daemon/daemon`: derived plugin folder name from `$(basename "$0")` at
+  runtime instead of hardcoding `"mammotion-mower"`. When LoxBerry assigns a
+  uniqueness suffix (e.g. `mammotion-mower_ac3`) all constructed paths — bin,
+  log, data, venv — now resolve correctly.
+- `postinstall.sh`: detects the actual plugin folder by locating the installed
+  `.py` file instead of assuming the folder name. The venv is now always
+  created at the correct suffixed path so the daemon can find it.
+- `webfrontend/htmlauth/index.cgi`: daemon path now uses `$lbpplugindir`
+  (provided by `LoxBerry::System`) instead of the hardcoded base name, so
+  "Save and restart daemon" fires the correct daemon script regardless of
+  suffix.
+
 ## [1.0.1] - 2026-05-31
 
 ### Changed
