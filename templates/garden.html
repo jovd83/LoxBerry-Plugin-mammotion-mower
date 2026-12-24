@@ -1,0 +1,48 @@
+<div class="mow">
+<nav class="mow-nav" aria-label="Mammotion Mower">
+	<a href="index.cgi?view=status"><TMPL_VAR NAV.STATUS></a>
+	<a href="index.cgi?view=garden" aria-current="page"><TMPL_VAR NAV.GARDEN></a>
+	<a href="index.cgi?view=settings"><TMPL_VAR NAV.SETTINGS></a>
+</nav>
+<TMPL_IF NAME="ERROR"><div class="mow-notice mow-bad" role="alert"><TMPL_VAR NAME="ERROR" ESCAPE=HTML></div></TMPL_IF>
+<section class="mow-card" id="mow-garden" data-start="<TMPL_VAR NAME="MAP" ESCAPE=HTML>" data-nothing="<TMPL_VAR GARDEN.NOTHING>" data-nosearch="<TMPL_VAR GARDEN.NOSEARCH>"
+	data-help-lawn="<TMPL_VAR GARDEN.HELP_LAWN>" data-help-dock="<TMPL_VAR GARDEN.HELP_DOCK>">
+	<h1><TMPL_VAR GARDEN.TITLE></h1>
+	<p class="mow-hint"><TMPL_VAR GARDEN.HINT></p>
+	<form class="mow-find" id="mow-find" data-ajax="false">
+		<label class="mow-sr" for="mow-place"><TMPL_VAR GARDEN.FIND></label>
+		<input data-role="none" type="text" id="mow-place" placeholder="<TMPL_VAR GARDEN.FIND>" autocomplete="off" aria-describedby="mow-findhint">
+		<button data-role="none" class="mow-btn"><TMPL_VAR GARDEN.SEARCH></button>
+	</form>
+	<div class="mow-found" id="mow-found" aria-live="polite"></div>
+	<p class="mow-hint" id="mow-findhint"><TMPL_VAR GARDEN.SEARCH_HINT></p>
+	<div class="mow-tools">
+		<button data-role="none" type="button" class="mow-btn" id="mow-lawn" aria-pressed="true"><TMPL_VAR GARDEN.LAWN></button>
+		<button data-role="none" type="button" class="mow-btn" id="mow-dock" aria-pressed="false"><TMPL_VAR GARDEN.DOCK></button>
+		<button data-role="none" type="button" class="mow-btn" id="mow-undo"><TMPL_VAR GARDEN.UNDO></button>
+		<button data-role="none" type="button" class="mow-btn" id="mow-clear"><TMPL_VAR GARDEN.CLEAR></button>
+	</div>
+	<p class="mow-hint" id="mow-help" aria-live="polite"><TMPL_VAR GARDEN.HELP_LAWN></p>
+	<div class="mow-canvas" id="mow-canvas"></div>
+	<div class="mow-tools mow-under">
+		<button data-role="none" type="button" class="mow-btn" id="mow-street" aria-pressed="true"><TMPL_VAR GARDEN.STREET></button>
+		<button data-role="none" type="button" class="mow-btn" id="mow-aerial" aria-pressed="false"><TMPL_VAR GARDEN.AERIAL></button>
+	</div>
+	<div class="mow-gardenbar">
+		<p id="mow-area" hidden><TMPL_VAR GARDEN.AREA> <strong></strong> m&sup2;</p>
+		<div class="mow-row">
+			<TMPL_IF NAME="HAS_GARDEN">
+			<form method="post" action="index.cgi" data-ajax="false" onsubmit="return confirm(this.getAttribute('data-confirm'))" data-confirm="<TMPL_VAR GARDEN.CONFIRM_REMOVE>">
+				<button data-role="none" class="mow-btn" name="garden" value=""><TMPL_VAR GARDEN.REMOVE></button>
+			</form>
+			</TMPL_IF>
+			<form method="post" action="index.cgi" data-ajax="false">
+				<input type="hidden" name="garden" id="mow-value">
+				<button data-role="none" class="mow-btn mow-main" id="mow-save" disabled><TMPL_VAR GARDEN.SAVE></button>
+			</form>
+		</div>
+	</div>
+	<p class="mow-hint"><TMPL_VAR GARDEN.PRIVACY></p>
+</section>
+</div>
+<script src="garden.js"></script>

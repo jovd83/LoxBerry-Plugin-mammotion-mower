@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Status page: state, battery, progress and remaining time of every mower with
+  buttons for start, pause, resume, cancel and return to dock.
+- Garden page: draw the lawn on a map or aerial view, shown on the status page.
+- Web interface in English and German.
+
 ### Changed
+- Settings page redesigned; it follows the LoxBerry themes and works on phones.
+  The config file keeps its format.
+- Requests from other websites can no longer change settings.
+
 ### Fixed
 ### Removed
 

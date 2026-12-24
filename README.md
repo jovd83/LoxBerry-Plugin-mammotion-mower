@@ -23,10 +23,9 @@ back to its dock.
 - **Zero-config MQTT** — uses the built-in LoxBerry MQTT broker (auto-
   discovered from `general.json`) and auto-registers the topic prefix with the
   built-in MQTT Gateway. No manual subscription step.
-- **Actionable failure reporting** — the plugin page shows a live *Daemon*
-  status pill plus a *Last failure* banner that surfaces the most recent
-  `ERROR` line from the daemon log inline, so you can see why the daemon
-  stopped without SSH-ing into the LoxBerry. The same information is mirrored
+- **Actionable failure reporting** — the status page says in plain words what
+  is wrong and shows the most recent `ERROR` line from the daemon log, so you
+  can see why the daemon stopped without SSH-ing into the LoxBerry. The same information is mirrored
   on MQTT as `mammotion/_status` (`online` / `offline` / `error` /
   `auth_failed`) and `mammotion/_last_error`.
 
@@ -51,41 +50,33 @@ The Gateway lists plugin-wide health (`mammotion/_status`, `_device_count`,
 *OK* — the plugin's `mqtt_subscriptions.cfg` registers `mammotion/#`
 automatically and `mqttgateway.pl` picks it up via inotify.
 
-### Plugin settings — Account
+### Status page
 
-Daemon status pill (running, PID 27690) plus the email/password form. The
-recommended pattern is a *secondary* Mammotion account with the mower
-*shared* to it, so the phone app keeps working without being logged out by
-the daemon. (Email value redacted in the screenshot.)
+What the mower is doing right now: state, battery, progress, remaining time,
+connection and blade hours, with buttons to pause, resume, start or send it
+home. The page refreshes itself. *Values for Loxone* lists every topic of the
+mower with its current value.
 
-![Plugin settings — Account section](screenshots/02-plugin-settings-account.png)
+![Status page with the mower on the lawn](screenshots/02-status.png)
 
-### Plugin settings — MQTT broker
+### Garden
 
-The built-in LoxBerry broker is **auto-discovered** (`localhost:1883 as
-loxberry`) so there are no broker credentials to enter. Uncheck only to
-publish to a non-LoxBerry broker.
+Search for your address or paste coordinates, tap the corners of the lawn and
+place the charging station. The status page then shows your garden instead of a
+sketch. The mowed part follows the reported progress in percent; it is not the
+route the mower has driven.
 
-![Plugin settings — MQTT broker section](screenshots/03-plugin-settings-mqtt-broker.png)
+![Garden page with the lawn drawn on the map](screenshots/03-garden.png)
 
-### Plugin settings — Topic prefix, MQTT Gateway auto-register, Commands
+### Settings
 
-Topic prefix defaults to `mammotion`; *Auto-register topic prefix with the
-LoxBerry MQTT Gateway* is on by default — the plugin writes
-`mqtt_subscriptions.cfg` and the Gateway picks up `mammotion/#` via inotify.
-*Commands* (Loxone → mower) is on by default so Loxone can publish to
-`mammotion/<device>/set/<command>` to start, pause, dock, etc.
-
-![Plugin settings — Topic prefix and Commands sections](screenshots/04-plugin-settings-commands.png)
-
-### Plugin settings — Diagnostics
-
-The new **App-Version fingerprint** field added in v0.1.2. Default value
-`0.5.47` mimics the latest stable Mammotion-HA release, which is the
-fingerprint Mammotion's server currently accepts. Bump this if Mammotion
+The recommended pattern is a *secondary* Mammotion account with the mower
+*shared* to it, so the phone app keeps working without being logged out by the
+daemon. The built-in LoxBerry broker is discovered automatically.
+**App-Version fingerprint** mimics a Mammotion-HA release; bump it if Mammotion
 later changes its allowlist (see [PyMammotion #137](https://github.com/mikey0000/PyMammotion/issues/137)).
 
-![Plugin settings — Diagnostics section](screenshots/05-plugin-settings-diagnostics.png)
+![Settings page](screenshots/04-settings.png)
 
 ## Requirements
 
@@ -122,7 +113,7 @@ later changes its allowlist (see [PyMammotion #137](https://github.com/mikey0000
    - Creates a venv at `/opt/loxberry/data/plugins/mammotion-mower/venv`.
    - `pip install pymammotion paho-mqtt` into it (~50 MB of deps).
 5. Open *Plugins → Mammotion Mower*, tick **Enabled**, enter your account
-   email + password, click **Save and restart daemon**.
+   email + password, click **Save and restart service**.
 
 The daemon will soft-exit with a clear log line if either *Enabled* is off or
 credentials are missing, so the plugin never logs noisy errors during install.
@@ -142,6 +133,22 @@ credentials are missing, so the plugin never logs noisy errors during install.
 | Command topic suffix | Middle segment of command topics | `set` |
 | App-Version fingerprint | Sent to Mammotion as `App-Version: HA,2.<value>`. Mammotion's server rejects any other format with the misleading *Account or password mismatch* error. Bump to the latest [Mammotion-HA release tag](https://github.com/mikey0000/Mammotion-HA/releases) (without the leading `v`) if Mammotion changes its allowlist. | `0.5.47` |
 | Debug | DEBUG-level daemon logging | off |
+
+### Map services
+
+The *Garden* page is optional. Your browser loads the map only on that page
+and, once a garden is saved, on the status page. The LoxBerry itself does not
+contact these services.
+
+| Service | Used for | Key in `config/default.json` to use another one |
+|---|---|---|
+| [OpenStreetMap](https://operations.osmfoundation.org/policies/tiles/) | Map | `map_tiles_url` |
+| [basemap.at](https://basemap.at/en) | Aerial view, Austria only | `map_aerial_url` |
+| [Photon](https://photon.komoot.io) | Address search, only when you press *Search* | `map_search_url` |
+
+The tile addresses use the placeholders `{z}`, `{x}` and `{y}`. The outline of
+the lawn is stored in the same file and is not sent anywhere, but the map
+services can see which area you look at.
 
 ## MQTT topics published
 
@@ -229,9 +236,9 @@ Input and Virtual Output mapping examples.
 
 | Problem | Check |
 |---|---|
-| Daemon shows *not configured* | Tick *Enabled* and enter both email + password |
-| Daemon shows *stopped* with a *Last failure* banner | Read the banner — it shows the actual upstream error verbatim. The banner pulls the most recent `ERROR`/`CRITICAL` line from `mammotion-mower.log` and is also published as `mammotion/_last_error` on MQTT. |
-| Daemon shows *stopped (stale pidfile)* | Should be rare since v0.1.1 (the daemon cleans its own pidfile on every exit path via `atexit`). If you see it, the process was killed without running its handlers (e.g. `kill -9` or OOM). Delete `/opt/loxberry/log/plugins/mammotion-mower/mammotion-mower.pid` and click *Save and restart daemon*. |
+| Status page asks you to connect the account | Tick *Enabled* and enter both email + password |
+| Status page says *The service is not running* and shows a log message | Read the message — it is the actual upstream error verbatim. The page pulls the most recent `ERROR`/`CRITICAL` line from `mammotion-mower.log` and is also published as `mammotion/_last_error` on MQTT. |
+| *The service is not running*, but the pidfile still exists | Should be rare since v0.1.1 (the daemon cleans its own pidfile on every exit path via `atexit`). If you see it, the process was killed without running its handlers (e.g. `kill -9` or OOM). Delete `/opt/loxberry/log/plugins/mammotion-mower/mammotion-mower.pid` and click *Save and restart service*. |
 | `pymammotion is not installed` in the log | Re-run `postinstall.sh` or `su loxberry -c '/opt/loxberry/data/plugins/mammotion-mower/venv/bin/pip install pymammotion'` |
 | `SyntaxError: f-string: unmatched '('` in stderr | Plugin venv is using Python 3.11 instead of the bundled standalone 3.13. Run `rm -rf /opt/loxberry/data/plugins/mammotion-mower/venv /opt/loxberry/data/plugins/mammotion-mower/python-standalone` then `bash /opt/loxberry/data/system/install/mammotion-mower/postinstall.sh` to rebuild. |
 | Postinstall download fails behind a proxy | Set `https_proxy` in `/etc/environment` before installing, or manually drop a python-build-standalone tarball into `/opt/loxberry/data/plugins/mammotion-mower/python-standalone/` and extract |
