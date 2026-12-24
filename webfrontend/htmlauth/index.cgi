@@ -7,6 +7,7 @@
 #                   (default as soon as an account is set up)
 #   ?view=settings  the form; reads/writes config/default.json and restarts
 #                   the daemon on save
+#   ?view=garden    draw the own garden on a map, shown on the status page
 #   ?part=1         only the inner part of the status view, for the refresh
 # Texts: templates/lang/, look: mower.css
 
@@ -15,6 +16,7 @@ use warnings;
 
 use CGI;
 use HTML::Template;
+use JSON ();
 use POSIX ();
 use Time::HiRes ();
 use LoxBerry::JSON;
@@ -116,6 +118,41 @@ elsif ($is_post && defined $cgi->param("save")) {
     } else {
         $errormsg = "Could not save configuration: $@";
     }
+}
+
+# The garden drawn on the map: corners of the lawn, place of the dock and the
+# background. The daemon does not need it, so no restart.
+elsif ($is_post && defined $cgi->param("garden")) {
+    my $json = scalar $cgi->param("garden");
+    my $new  = $json eq "" ? undef : checked_garden(eval { JSON::decode_json($json) });
+    if ($json ne "" && !$new) {
+        $errormsg = $L{"GARDEN.INVALID"};
+    } else {
+        if ($new) { $cfg->{garden} = $new } else { delete $cfg->{garden} }
+        $cfgobj->write();
+        chmod 0600, $cfgfile;
+        print $cgi->redirect(-uri => "index.cgi?view=" . ($new ? "status&garden=1" : "garden"), -status => "303 See Other");
+        exit 0;
+    }
+}
+
+# Returns a clean copy, or undef if this is not a garden
+sub checked_garden {
+    my ($g) = @_;
+    return undef unless ref $g eq "HASH" && ref $g->{lawn} eq "ARRAY" && @{ $g->{lawn} } >= 3 && @{ $g->{lawn} } <= 200;
+    my $point = sub {
+        my ($p) = @_;
+        return undef unless ref $p eq "ARRAY" && @$p == 2 && !grep { !defined $_ || ref $_ || !/^-?\d{1,3}(\.\d+)?$/ } @$p;
+        return undef if abs $p->[0] > 85 || abs $p->[1] > 180;
+        return [ map { sprintf("%.7f", $_) + 0 } @$p ];
+    };
+    my @lawn = map { $point->($_) || return undef } @{ $g->{lawn} };
+    my $dock = $point->($g->{dock}) || $lawn[0];
+    for my $i (0, 1) {      # a garden, not a country
+        my @v = sort { $a <=> $b } map { $_->[$i] } @lawn, $dock;
+        return undef if $v[-1] - $v[0] > 0.05;
+    }
+    return { lawn => \@lawn, dock => $dock, aerial => $g->{aerial} ? 1 : 0 };
 }
 
 # ------------------------------------------------------------ status ---
@@ -265,6 +302,7 @@ if ($trusted && defined $command && $commands_on) {
     exit 0;
 }
 $notice   = $L{"CMD.SENT"}   if $cgi->param("sent");
+$notice   = $L{"GARDEN.SAVED"} if ($cgi->param("garden") // "") eq "1" && !$is_post;
 $errormsg = $L{"CMD.FAILED"} if $cgi->param("failed") && !$errormsg;
 
 # --------------------------------------------------- values for the page ---
@@ -314,6 +352,76 @@ my %MODE = (
 );
 my %CMD_TEXT = (start_task => "START", pause => "PAUSE", resume => "RESUME", cancel => "CANCEL", return_to_dock => "DOCK");
 
+# ------------------------------------------------- the lawn in the picture ---
+# Either the drawn garden on its map or a sketch. All values in units of the
+# picture, which is 860 wide and starts at 20, 10.
+my $OSM_TILES    = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+my $AERIAL_TILES = "https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/{z}/{y}/{x}.jpeg";
+my $garden       = checked_garden($cfg->{garden});
+my %SKETCH = (
+    path => "M92 78C140 34 250 60 330 46S520 28 590 74s78 116 50 188-120 78-220 66-190 22-270-6-98-82-90-142 10-80 32-102z",
+    from => 60, to => 650, dock => [806, 190], height => 360, across => sub { (190, 64) },
+);
+
+sub picture {
+    return \%SKETCH unless $garden;
+    my $pi = 4 * atan2(1, 1);
+    # Web Mercator, the projection of the map tiles: the world is 1 x 1
+    my $flat = sub {
+        my ($lat, $lon) = @{ $_[0] };
+        my $r = $lat * $pi / 180;
+        return [ ($lon + 180) / 360, (1 - log(sin($r) / cos($r) + 1 / cos($r)) / $pi) / 2 ];
+    };
+    my ($w, $h) = (860, 440);
+    my @lawn = map { $flat->($_) } @{ $garden->{lawn} };
+    my $dock = $flat->($garden->{dock});
+    my @xs = sort { $a <=> $b } map { $_->[0] } @lawn, $dock;
+    my @ys = sort { $a <=> $b } map { $_->[1] } @lawn, $dock;
+    my $scale = 256 * 2**21;                        # not closer than useful
+    for ([$xs[-1] - $xs[0], $w - 150], [$ys[-1] - $ys[0], $h - 130]) {
+        $scale = $_->[1] / $_->[0] if $_->[0] > 0 && $_->[1] / $_->[0] < $scale;
+    }
+    my ($left, $top) = (($xs[0] + $xs[-1]) / 2 * $scale - $w / 2, ($ys[0] + $ys[-1]) / 2 * $scale - $h / 2);
+    my $place = sub { [ $_[0][0] * $scale - $left + 20, $_[0][1] * $scale - $top + 10 ] };
+    @lawn = map { $place->($_) } @lawn;
+    @xs   = sort { $a <=> $b } map { $_->[0] } @lawn;
+
+    my $zoom = POSIX::floor(log($scale / 256) / log(2) + 0.5);
+    $zoom = 19 if $zoom > 19;
+    my $size = $scale / 2**$zoom;
+    my $url  = $garden->{aerial} ? $cfg->{map_aerial_url} || $AERIAL_TILES : $cfg->{map_tiles_url} || $OSM_TILES;
+    my @tiles;
+    for my $y (POSIX::floor($top / $size) .. POSIX::floor(($top + $h) / $size)) {
+        for my $x (POSIX::floor($left / $size) .. POSIX::floor(($left + $w) / $size)) {
+            my %at = (x => $x, y => $y, z => $zoom);
+            (my $src = $url) =~ s/\{([xyz])\}/$at{$1}/g;
+            push @tiles, { SRC => $src, X => sprintf("%.1f", $x * $size - $left + 20), Y => sprintf("%.1f", $y * $size - $top + 10), SIZE => sprintf("%.1f", $size + 0.5) };
+        }
+    }
+    # Middle and half length of the longest lane at x
+    my $across = sub {
+        my ($x) = @_;
+        my @cut;
+        for my $i (0 .. $#lawn) {
+            my ($p, $q) = ($lawn[$i - 1], $lawn[$i]);
+            next if ($p->[0] <= $x) == ($q->[0] <= $x);
+            push @cut, $p->[1] + ($x - $p->[0]) / ($q->[0] - $p->[0]) * ($q->[1] - $p->[1]);
+        }
+        @cut = sort { $a <=> $b } @cut;
+        my ($mid, $half) = ($lawn[0][1], 0);
+        while (my ($from, $to) = splice @cut, 0, 2) {
+            ($mid, $half) = (($from + $to) / 2, ($to - $from) / 2) if defined $to && ($to - $from) / 2 > $half;
+        }
+        return ($mid, $half > 40 ? $half - 40 : 0);
+    };
+    return {
+        path => "M" . join("L", map { sprintf("%.1f %.1f", @$_) } @lawn) . "z",
+        from => $xs[0], to => $xs[-1], dock => $place->($dock), height => $h, across => $across,
+        tiles => \@tiles, aerial => $garden->{aerial},
+    };
+}
+my $lawn = picture();
+
 sub mower {
     my ($seg, $v) = @_;
     my $n = sub { my $x = $v->{ $_[0] }; defined $x && $x =~ /^-?\d+(\.\d+)?$/ ? $x + 0 : 0 };
@@ -329,9 +437,15 @@ sub mower {
     my $job  = $key =~ /^(WORKING|PAUSED|CHARGEPAUSE|RETURNING)$/ && $n->("area_m2");
     my $done = $n->("progress_percent");
     $done = 100 if $done > 100;
-    # The lawn in the picture reaches from x = 60 to x = 650
-    my $x = 60 + 5.9 * ($job ? $done : 100);
-    my $at = $place eq "dock" || $place eq "off" ? 806 : $place eq "way" ? 716 : $job ? ($x < 100 ? 100 : $x > 608 ? 608 : $x) : 350;
+    # The mown part reaches from the left edge of the lawn to $x, there is the mower
+    my ($from, $to) = @$lawn{qw(from to)};
+    my $x    = $from + ($to - $from) * ($job ? $done : 100) / 100;
+    my $edge = $to - $from > 120 ? 40 : ($to - $from) / 3;
+    my $at_x = !$job ? ($from + $to) / 2 : $x < $from + $edge ? $from + $edge : $x > $to - $edge ? $to - $edge : $x;
+    my ($at_y, $reach) = $lawn->{across}->($at_x);
+    my $dock = $lawn->{dock};
+    ($at_x, $at_y) = @$dock if $place eq "dock" || $place eq "off";
+    ($at_x, $at_y) = (($at_x + $dock->[0]) / 2, ($at_y + $dock->[1]) / 2) if $place eq "way";
 
     my @facts;
     my $fact = sub { my ($label, $value, $unit) = @_; push @facts, { LABEL => $L{"VAL.$label"}, VALUE => $value, UNIT => $unit // "" } };
@@ -365,7 +479,9 @@ sub mower {
         STATE    => $L{"STATE.$key"} . ($key eq "OTHER" ? " $mode" : ""),
         HINT     => $L{"STATE.${key}_HINT"} // "",
         PLACE    => $place, TONE => $key =~ /^(ERROR|LOCKED)$/ ? "bad" : $key =~ /^(PAUSED|OTHER)$/ ? "wait" : $place eq "off" ? "off" : "good",
-        MOWN     => sprintf("%.0f", $x - 40), AT => sprintf("%.0f", $at),
+        MOWN     => sprintf("%.0f", $x), AT_X => sprintf("%.0f", $at_x), AT_Y => sprintf("%.0f", $at_y), REACH => sprintf("%.0f", $reach),
+        LAWN     => $lawn->{path}, HEIGHT => $lawn->{height}, REAL => $garden ? 1 : 0, AERIAL => $lawn->{aerial}, TILES => $lawn->{tiles} || [],
+        DOCK_X   => sprintf("%.0f", $dock->[0]), DOCK_Y => sprintf("%.0f", $dock->[1]),
         BATTERY  => $silent ? "" : $n->("battery_percent"), HAS_BATTERY => !$silent, BATTERY_LOW => $n->("battery_percent") < 20,
         CHARGING => $key =~ /^CHARG/ ? 1 : 0,
         FACTS    => \@facts, NET => \@net, CARE => \@care, DETAILS => (@net || @care) ? 1 : 0,
@@ -380,7 +496,8 @@ sub mower {
 my $part   = $cgi->param("part") ? 1 : 0;
 my $view   = scalar $cgi->param("view") // "";
 $view = "settings" if defined $cgi->param("save");
-$view = $creds_missing ? "settings" : "status" unless $view eq "settings" || $view eq "status";
+$view = "garden" if defined $cgi->param("garden") && $errormsg;
+$view = $creds_missing ? "settings" : "status" unless $view =~ /^(settings|status|garden)$/;
 
 my (@mowers, @topics, $lead, $lead_hint, $lead_settings);
 if ($view eq "status") {
@@ -409,6 +526,25 @@ if ($view eq "status") {
     }
 }
 
+# Where the map starts: the drawn garden, otherwise the RTK station of the mower
+my $map = "";
+if ($view eq "garden") {
+    my %start = (garden => $garden);
+    if (!$garden && $cfg->{enabled}) {
+        my $values = read_topics() || {};
+        for my $topic (sort grep { m{/rtk_latitude_deg$} } keys %$values) {
+            (my $other = $topic) =~ s/latitude/longitude/;
+            my @at = map { ($values->{$_} // "") =~ /^(-?\d+(?:\.\d+)?)$/ ? $1 + 0 : 0 } $topic, $other;
+            $start{station} = \@at if $at[0] || $at[1];
+        }
+    }
+    $start{tiles}  = $cfg->{map_tiles_url}  || $OSM_TILES;
+    $start{aerial} = $cfg->{map_aerial_url} || $AERIAL_TILES;
+    $start{search} = $cfg->{map_search_url} || "https://photon.komoot.io/api/";
+    $start{lang}   = $german ? "de" : "en";
+    $map = JSON->new->canonical->encode(\%start);
+}
+
 # --------------------------------------------------------------- render ---
 my $template = HTML::Template->new(
     filename          => "$lbptemplatedir/$view.html",
@@ -421,6 +557,8 @@ $template->param(
     %L,
     MOWERS                => \@mowers,
     TOPICS                => \@topics,
+    MAP                   => $map,
+    HAS_GARDEN            => $garden ? 1 : 0,
     LEAD                  => $lead,
     LEAD_HINT             => $lead_hint,
     LEAD_SETTINGS         => $lead_settings,
@@ -460,6 +598,7 @@ if ($part) {
 
 # The time stamp makes browsers load the new look after an update
 our $htmlhead = "<link rel='stylesheet' href='mower.css?v=" . ((stat("$lbphtmlauthdir/mower.css"))[9] // 0) . "'>";
+$htmlhead .= "<link rel='stylesheet' href='leaflet/leaflet.css'><script src='leaflet/leaflet.js'></script>" if $view eq "garden";
 LoxBerry::Web::lbheader("Mammotion Mower", "https://github.com/jovd83/LoxBerry-Plugin-mammotion-mower", "");
 print $template->output;
 LoxBerry::Web::lbfooter();

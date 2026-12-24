@@ -2,6 +2,7 @@
 <div class="mow">
 <nav class="mow-nav" aria-label="Mammotion Mower">
 	<a href="index.cgi?view=status" aria-current="page"><TMPL_VAR NAV.STATUS></a>
+	<a href="index.cgi?view=garden"><TMPL_VAR NAV.GARDEN></a>
 	<a href="index.cgi?view=settings"><TMPL_VAR NAV.SETTINGS></a>
 </nav>
 <TMPL_IF NAME="ERROR"><div class="mow-notice mow-bad" role="alert"><TMPL_VAR NAME="ERROR" ESCAPE=HTML></div></TMPL_IF>
@@ -39,22 +40,24 @@
 		</dl>
 		</TMPL_IF>
 	</div>
-	<figure class="mow-map">
-		<svg viewBox="20 10 860 360" aria-hidden="true" focusable="false">
+	<figure class="mow-map<TMPL_IF NAME="REAL"> mow-real</TMPL_IF>">
+		<svg viewBox="20 10 860 <TMPL_VAR NAME="HEIGHT">" style="--reach:<TMPL_VAR NAME="REACH">px" aria-hidden="true" focusable="false">
 			<defs>
-				<clipPath id="lawn-<TMPL_VAR NAME="ID" ESCAPE=HTML>"><path d="M92 78C140 34 250 60 330 46S520 28 590 74s78 116 50 188-120 78-220 66-190 22-270-6-98-82-90-142 10-80 32-102z"/></clipPath>
+				<clipPath id="lawn-<TMPL_VAR NAME="ID" ESCAPE=HTML>"><path d="<TMPL_VAR NAME="LAWN">"/></clipPath>
 				<pattern id="lanes-<TMPL_VAR NAME="ID" ESCAPE=HTML>" width="56" height="10" patternUnits="userSpaceOnUse"><rect class="mow-lane" width="28" height="10"/><rect class="mow-lane2" x="28" width="28" height="10"/></pattern>
 				<pattern id="grass-<TMPL_VAR NAME="ID" ESCAPE=HTML>" width="34" height="30" patternUnits="userSpaceOnUse"><path class="mow-tuft" d="M6 13l3-8 2 8M10 13l4-6M23 28l3-8 2 8M27 28l4-6"/></pattern>
 			</defs>
-			<path class="mow-way" d="M640 190H760"/>
+			<TMPL_IF NAME="REAL">
+			<g class="mow-tiles"><TMPL_LOOP NAME="TILES"><image href="<TMPL_VAR NAME="SRC" ESCAPE=HTML>" x="<TMPL_VAR NAME="X">" y="<TMPL_VAR NAME="Y">" width="<TMPL_VAR NAME="SIZE">" height="<TMPL_VAR NAME="SIZE">"/></TMPL_LOOP></g>
+			<TMPL_ELSE><path class="mow-way" d="M640 190H760"/></TMPL_IF>
 			<g clip-path="url(#lawn-<TMPL_VAR NAME="ID" ESCAPE=HTML>)">
-				<rect class="mow-tall" x="40" y="20" width="640" height="340"/>
-				<rect x="40" y="20" width="640" height="340" fill="url(#grass-<TMPL_VAR NAME="ID" ESCAPE=HTML>)"/>
-				<rect class="mow-cut" x="40" y="20" width="<TMPL_VAR NAME="MOWN">" height="340" fill="url(#lanes-<TMPL_VAR NAME="ID" ESCAPE=HTML>)"/>
+				<rect class="mow-tall" width="900" height="460"/>
+				<rect class="mow-grass" width="900" height="460" fill="url(#grass-<TMPL_VAR NAME="ID" ESCAPE=HTML>)"/>
+				<rect class="mow-cut" width="<TMPL_VAR NAME="MOWN">" height="460" fill="url(#lanes-<TMPL_VAR NAME="ID" ESCAPE=HTML>)"/>
 			</g>
-			<path class="mow-edge" d="M92 78C140 34 250 60 330 46S520 28 590 74s78 116 50 188-120 78-220 66-190 22-270-6-98-82-90-142 10-80 32-102z"/>
-			<g class="mow-dock"><rect x="742" y="126" width="128" height="128" rx="20"/><path d="M858 156v68"/></g>
-			<g transform="translate(<TMPL_VAR NAME="AT"> 190)"><g class="mow-drive">
+			<path class="mow-edge" d="<TMPL_VAR NAME="LAWN">"/>
+			<g class="mow-dock" transform="translate(<TMPL_VAR NAME="DOCK_X"> <TMPL_VAR NAME="DOCK_Y">)"><g><rect x="-64" y="-64" width="128" height="128" rx="20"/><path d="M10 -40l-32 46h22l-8 34 32-46h-22z"/></g></g>
+			<g transform="translate(<TMPL_VAR NAME="AT_X"> <TMPL_VAR NAME="AT_Y">)"><g class="mow-drive">
 				<g class="mow-robot">
 					<rect class="mow-wheel" x="-33" y="-33" width="14" height="26" rx="5"/><rect class="mow-wheel" x="19" y="-33" width="14" height="26" rx="5"/>
 					<rect class="mow-wheel" x="-35" y="8" width="16" height="30" rx="5"/><rect class="mow-wheel" x="19" y="8" width="16" height="30" rx="5"/>
@@ -64,9 +67,10 @@
 					<rect class="mow-eye" x="-8" y="-28" width="16" height="9" rx="4"/><circle class="mow-lamp" cy="12" r="5"/>
 				</g>
 			</g></g>
-			<TMPL_IF NAME="CHARGING"><path class="mow-bolt" d="M814 72l-20 30h15l-5 22 20-30h-15z"/></TMPL_IF>
+			<TMPL_IF NAME="CHARGING"><g transform="translate(<TMPL_VAR NAME="DOCK_X"> <TMPL_VAR NAME="DOCK_Y">)"><path class="mow-bolt" d="M8 -118l-20 30h15l-5 22 20-30h-15z"/></g></TMPL_IF>
 		</svg>
-		<figcaption><TMPL_VAR VAL.SKETCH></figcaption>
+		<figcaption><TMPL_IF NAME="REAL"><TMPL_IF NAME="AERIAL">Datenquelle: <a href="https://basemap.at" target="_blank" rel="noopener">basemap.at</a><TMPL_ELSE>&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></TMPL_IF>
+			<TMPL_ELSE><TMPL_VAR VAL.SKETCH>. <a href="index.cgi?view=garden"><TMPL_VAR GARDEN.SHOW></a></TMPL_IF></figcaption>
 	</figure>
 	<div class="mow-foot">
 		<TMPL_IF NAME="COMMANDS">
@@ -129,7 +133,10 @@
 			if (!html || html === last) return;
 			last = html;
 			var open = live.querySelector('details[open]'), focus = live.contains(document.activeElement) ? document.activeElement.id : '';
+			var maps = live.querySelectorAll('.mow-tiles');
 			live.innerHTML = html;
+			// The loaded map stays, so it does not flicker
+			live.querySelectorAll('.mow-tiles').forEach(function (map, i) { if (maps[i] && maps[i].innerHTML === map.innerHTML) map.replaceWith(maps[i]); });
 			inStep();
 			if (open && live.querySelector('details')) live.querySelector('details').open = true;
 			if (focus && document.getElementById(focus)) document.getElementById(focus).focus();
