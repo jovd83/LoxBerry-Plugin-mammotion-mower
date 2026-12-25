@@ -522,7 +522,7 @@ async def amain() -> int:
     except ImportError as e:
         log.error(
             "pymammotion is not installed: %s. Install it manually with: "
-            "/opt/loxberry/data/plugins/%s/venv/bin/pip install pymammotion",
+            "/opt/loxberry/data/plugins/%s/venv/bin/pip install pymammotion packaging",
             e,
             PLUGIN_NAME,
         )

@@ -8,9 +8,9 @@
 #      is the version shipped by LoxBerry 3.x (Debian Bookworm). When the
 #      system python is too old, download a relocatable Python 3.13 from
 #      Astral's python-build-standalone — a ~30 MB tarball, no system deps.
-#   3. Create a venv with that interpreter and pip-install pymammotion +
-#      paho-mqtt into it. The daemon's wrapper picks up the venv python
-#      automatically.
+#   3. Create a venv with that interpreter and pip-install pymammotion,
+#      packaging and paho-mqtt into it. The daemon's wrapper picks up the
+#      venv python automatically.
 
 set -u
 
@@ -149,7 +149,8 @@ fi
 if [ -x "$VENVDIR/bin/pip" ]; then
     echo "[postinstall] installing pymammotion into the venv (this may take 1-3 min)"
     run_as_loxberry "'$VENVDIR/bin/pip' install --quiet --upgrade pip" || true
-    if run_as_loxberry "'$VENVDIR/bin/pip' install --quiet --upgrade pymammotion paho-mqtt"; then
+    # pymammotion imports "packaging" but does not declare it as a dependency.
+    if run_as_loxberry "'$VENVDIR/bin/pip' install --quiet --upgrade pymammotion packaging paho-mqtt"; then
         echo "[postinstall] pymammotion installed in venv"
         # Confirm it actually imports — catches Python-version mismatches early.
         if run_as_loxberry "'$VENVDIR/bin/python3' -c 'import pymammotion; print(\"[postinstall] pymammotion import OK\")'"; then
@@ -160,7 +161,7 @@ if [ -x "$VENVDIR/bin/pip" ]; then
     else
         echo "[postinstall] WARNING: pip install pymammotion failed." >&2
         echo "[postinstall] You can install it manually with:" >&2
-        echo "[postinstall]   su loxberry -c '$VENVDIR/bin/pip install pymammotion paho-mqtt'" >&2
+        echo "[postinstall]   su loxberry -c '$VENVDIR/bin/pip install pymammotion packaging paho-mqtt'" >&2
     fi
 else
     echo "[postinstall] ERROR: venv pip not available — abort" >&2
