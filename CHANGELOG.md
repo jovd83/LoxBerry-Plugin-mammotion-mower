@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 ### Changed
 ### Fixed
+- `plugin.cfg`: `ARCHITECTURE=aarch64,x86_64` instead of `all`. LoxBerry 4
+  reads the value as a list of architectures, so `all` stopped the
+  installation on every system.
+- `postinstall.sh`: install `packaging`, which PyMammotion imports without
+  declaring it. Without it the daemon stopped with "pymammotion is not
+  installed" on Debian 12.
+
 ### Removed
 
 ## [1.0.2] - 2026-06-02
