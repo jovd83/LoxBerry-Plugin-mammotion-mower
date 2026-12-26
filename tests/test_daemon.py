@@ -5,6 +5,7 @@ The daemon module has a hyphenated filename and does import-time setup
 with the LoxBerry dirs pointed at a throwaway temp directory.
 """
 
+import asyncio
 import importlib.util
 import math
 import os
@@ -12,6 +13,8 @@ import sys
 import tempfile
 import types
 from pathlib import Path
+
+import pytest
 
 
 def _stub_paho_if_missing():
@@ -122,3 +125,79 @@ def test_extract_datapoints_core():
 def test_extract_datapoints_handles_missing():
     out = daemon.extract_datapoints(_Box(report_data=None))
     assert isinstance(out, dict)
+
+
+class _FakeClient:
+    """Records the calls handle_command() makes on MammotionClient."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def send_command_with_args(self, name, key, /, **kwargs):
+        self.calls.append(("send_command_with_args", name, key, kwargs))
+
+    async def start_map_sync(self, device_name):
+        self.calls.append(("start_map_sync", device_name))
+
+
+def test_sync_maps_uses_client_method():
+    client = _FakeClient()
+    asyncio.run(daemon.handle_command(client, "Luba-1", "sync_maps", "1"))
+    assert client.calls == [("start_map_sync", "Luba-1")]
+
+
+def test_restart_mower_sends_remote_restart():
+    client = _FakeClient()
+    asyncio.run(daemon.handle_command(client, "Luba-1", "restart_mower", "1"))
+    assert client.calls == [("send_command_with_args", "Luba-1", "remote_restart", {})]
+
+
+@pytest.mark.parametrize("leading_args", [(), ("account-1", "cloud_aliyun")])
+def test_unrecoverable_auth_error_is_reported(monkeypatch, leading_args):
+    """PyMammotion up to 0.7.131 passes (exc), newer ones (account_id, transport, exc)."""
+    published = {}
+
+    class _Mqtt:
+        def publish(self, topic, payload, retain=False):
+            published[topic] = payload
+
+        def loop_stop(self):
+            pass
+
+        def disconnect(self):
+            pass
+
+    class _Client:
+        device_registry = types.SimpleNamespace(all_devices=[])
+
+        def __init__(self, ha_version=None):
+            pass
+
+        async def login_and_initiate_cloud(self, _email, _password):
+            async def _fail_later():
+                await asyncio.sleep(0.1)
+                await self.on_unrecoverable_auth_error(*leading_args, RuntimeError("login s3cret expired"))
+
+            self._task = asyncio.create_task(_fail_later())
+
+        async def stop(self):
+            pass
+
+    package = types.ModuleType("pymammotion")
+    package.client = types.ModuleType("pymammotion.client")
+    package.client.MammotionClient = _Client
+    monkeypatch.setitem(sys.modules, "pymammotion", package)
+    monkeypatch.setitem(sys.modules, "pymammotion.client", package.client)
+    cfg = dict(
+        daemon.DEFAULT_CONFIG,
+        enabled=True,
+        account_email="a@example.com",
+        account_password="s3cret",
+        register_mqtt_subscription=False,
+    )
+    monkeypatch.setattr(daemon, "load_config", lambda: cfg)
+    monkeypatch.setattr(daemon, "build_mqtt_client", lambda _cfg: _Mqtt())
+
+    assert asyncio.run(asyncio.wait_for(daemon.amain(), timeout=5)) == 0
+    assert published["mammotion/_status"] == "auth_failed"
+    assert published["mammotion/_last_error"] == "login *** expired"
