@@ -441,9 +441,13 @@ COMMAND_MAP: dict[str, tuple[str, Any]] = {
     "move_back":           ("move_back",            lambda _p: {}),
     "move_left":           ("move_left",            lambda _p: {}),
     "move_right":          ("move_right",           lambda _p: {}),
-    "sync_maps":           ("sync_maps",            lambda _p: {}),
-    "restart_mower":       ("reboot_system",        lambda _p: {}),
+    "sync_maps":           ("start_map_sync",       lambda _p: {}),
+    "restart_mower":       ("remote_restart",       lambda _p: {}),
 }
+
+# These are methods of MammotionClient itself, not commands for
+# send_command_with_args().
+CLIENT_METHODS = frozenset({"start_map_sync"})
 
 
 # ---------------------------------------------------------------------------
@@ -495,7 +499,10 @@ async def handle_command(
         return
     log.info("Dispatch %s -> %s(%s) kwargs=%s", device_name, command_name, pm_cmd, kwargs)
     try:
-        await client_pm.send_command_with_args(device_name, pm_cmd, **kwargs)
+        if pm_cmd in CLIENT_METHODS:
+            await getattr(client_pm, pm_cmd)(device_name, **kwargs)
+        else:
+            await client_pm.send_command_with_args(device_name, pm_cmd, **kwargs)
     except Exception as e:  # noqa: BLE001
         log.error("Command %s failed for %s: %s", command_name, device_name, e)
 
@@ -551,6 +558,8 @@ async def amain() -> int:
 
     stop_event = asyncio.Event()
 
+    final_status = "offline"
+
     # PyMammotion's TokenManager runs its own background refresh. When all
     # recovery attempts (relogin, token refresh, reconnect) are exhausted, it
     # fires on_unrecoverable_auth_error. The HA integration treats this as a
@@ -560,8 +569,14 @@ async def amain() -> int:
     # picks them up. Without this wire-up the failure happens inside an
     # asyncio Task we never await, so it would silently terminate the loop
     # and leave a stale pidfile (which is the exact bug 0.1.0 had).
-    async def _on_unrecoverable_auth(exc: BaseException) -> None:
-        detail = redact_secret(exc, cfg["account_password"])[:240]
+    #
+    # PyMammotion up to 0.7.131 passes only the exception, newer versions pass
+    # (account_id, transport_type, exc). It suppresses errors raised in here,
+    # so a wrong signature would go unnoticed.
+    async def _on_unrecoverable_auth(*args: Any) -> None:
+        nonlocal final_status
+        final_status = "auth_failed"  # keep it when the loop below shuts down
+        detail = redact_secret(args[-1], cfg["account_password"])[:240]
         log.error(
             "PyMammotion reports unrecoverable auth error: %s. "
             "Stopping cleanly. Re-enter credentials and click 'Save and restart daemon'.",
@@ -735,7 +750,7 @@ async def amain() -> int:
         await asyncio.wait_for(pm.stop(), timeout=10.0)
     except (asyncio.TimeoutError, Exception) as e:  # noqa: BLE001
         log.warning("Error during MammotionClient shutdown: %s", e)
-    mqtt_client.publish(f"{prefix}/_status", "offline", retain=True)
+    mqtt_client.publish(f"{prefix}/_status", final_status, retain=True)
     time.sleep(0.5)
     mqtt_client.loop_stop()
     mqtt_client.disconnect()
