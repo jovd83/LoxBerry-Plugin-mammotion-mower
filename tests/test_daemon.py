@@ -70,6 +70,36 @@ def test_redact_secret():
     assert daemon.redact_secret(Exception("boom secret"), "secret") == "boom ***"
 
 
+def test_command_topics_are_subscribed_after_every_connect(monkeypatch):
+    subscribed = []
+
+    class _Mqtt:
+        def __init__(self, **_kw):
+            pass
+
+        def subscribe(self, topic, qos=0):
+            subscribed.append(topic)
+            return 0, 1
+
+        def __getattr__(self, _name):
+            return lambda *_a, **_kw: None
+
+    monkeypatch.setattr(daemon.mqtt_client_mod, "Client", _Mqtt)
+    monkeypatch.setattr(daemon, "_COMMAND_TOPICS", [])
+    client = daemon.build_mqtt_client(dict(daemon.DEFAULT_CONFIG, use_loxberry_mqtt=False))
+
+    client.on_connect(client, None, {}, 0)
+    assert subscribed == []  # the mowers are not known yet
+
+    daemon._COMMAND_TOPICS.append("mammotion/luba/set/+")
+    client.on_connect(client, None, {}, 0)
+    client.on_connect(client, None, {}, 0)
+    assert subscribed == ["mammotion/luba/set/+"] * 2
+
+    client.on_connect(client, None, {}, 5)  # login refused by the broker
+    assert len(subscribed) == 2
+
+
 def test_extract_datapoints_core():
     rd = _Box(
         dev=_Box(battery_val=87, sys_status=13, charge_state=1),

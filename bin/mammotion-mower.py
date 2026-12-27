@@ -223,6 +223,23 @@ import paho.mqtt.client as mqtt_client_mod  # noqa: E402
 
 _PUBLISHED_CACHE: dict[str, str] = {}
 
+# Command topics of the mowers, filled once the devices are known.
+_COMMAND_TOPICS: list[str] = []
+
+
+def subscribe_command_topics(client: mqtt_client_mod.Client) -> None:
+    """Subscribe to all command topics.
+
+    The broker forgets the subscriptions when the connection ends (clean
+    session), so this has to run after every connect, not only once.
+    """
+    for topic in _COMMAND_TOPICS:
+        rc, _mid = client.subscribe(topic, qos=0)
+        if rc == 0:
+            log.info("Subscribed to command topic %s", topic)
+        else:
+            log.warning("Not connected, will subscribe to %s after the next connect", topic)
+
 
 def build_mqtt_client(cfg: dict[str, Any]) -> "mqtt_client_mod.Client":
     if cfg["use_loxberry_mqtt"]:
@@ -262,6 +279,7 @@ def build_mqtt_client(cfg: dict[str, Any]) -> "mqtt_client_mod.Client":
             log.info("MQTT connected to %s:%s", host, port)
             _PUBLISHED_CACHE.clear()
             c.publish(will_topic, "online", retain=True)
+            subscribe_command_topics(c)
         else:
             log.error("MQTT connect failed: rc=%s", rc)
 
@@ -664,6 +682,11 @@ async def amain() -> int:
             except Exception:  # noqa: BLE001
                 payload = ""
             log.debug("Command MQTT in: %s payload=%r", msg.topic, payload)
+            # The broker repeats retained messages on every subscribe. An old
+            # "start_task" must not move the mower again after a reconnect.
+            if msg.retain:
+                log.info("Ignoring old retained command on %s", msg.topic)
+                return
             # Topic shape: <prefix>/<device>/<suffix>/<command>
             parts = msg.topic.split("/")
             if len(parts) < 4:
@@ -684,11 +707,8 @@ async def amain() -> int:
             )
 
         mqtt_client.on_message = _on_command_message
-        for name in device_names:
-            seg = safe_segment(name)
-            sub_topic = f"{prefix}/{seg}/{suffix}/+"
-            mqtt_client.subscribe(sub_topic, qos=0)
-            log.info("Subscribed to command topic %s", sub_topic)
+        _COMMAND_TOPICS[:] = [f"{prefix}/{safe_segment(name)}/{suffix}/+" for name in device_names]
+        subscribe_command_topics(mqtt_client)
 
     # ----- publish health -----
     mqtt_client.publish(f"{prefix}/_status", "online", retain=True)

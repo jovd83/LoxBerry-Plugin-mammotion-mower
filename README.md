@@ -211,6 +211,8 @@ mammotion/<device>/set/<command>
 | `move_right` | Emergency nudge right | |
 
 Unknown commands are logged and dropped — they never reach the cloud.
+Retained commands that the broker repeats after a (re)connect are dropped, too,
+so an old `start_task` cannot move the mower again.
 
 ## Loxone Config
 
