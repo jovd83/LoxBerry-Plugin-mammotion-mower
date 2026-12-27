@@ -1,0 +1,25 @@
+#!/bin/bash
+# uninstall — LoxBerry runs this as root before it deletes the files of the
+# plugin. It is not called for updates.
+#
+# Without it the daemon goes on running until the next reboot: still logged in
+# to the Mammotion cloud and still taking mower commands from MQTT.
+#
+# Arguments: 1 = temp name, 2 = plugin name, 3 = plugin folder, 4 = version,
+#            5 = LoxBerry base folder
+
+# Search for the process instead of using the pidfile: after an update a
+# daemon without pidfile may still be running.
+DAEMON="python3 $5/bin/plugins/$3/mammotion-mower\.py"
+
+echo "[uninstall] stopping the daemon"
+pkill -f "$DAEMON"
+
+# It needs up to 10 seconds to log out from the cloud.
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    pgrep -f "$DAEMON" >/dev/null || break
+    sleep 1
+done
+pkill -9 -f "$DAEMON" && echo "[uninstall] the daemon did not stop within 15 seconds and was killed"
+
+exit 0
