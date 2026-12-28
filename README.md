@@ -183,8 +183,8 @@ non-`[A-Za-z0-9_.-]` characters mapped to `_`.
 | `mammotion/<device>/rtk_longitude_deg` | ° | Live mower position |
 | `mammotion/<device>/position_type` | enum | GPS / RTK / VIO fused |
 | `mammotion/<device>/device_name` | string | Device serial / name |
-| `mammotion/<device>/online` | 0 / 1 | Cloud-reported online flag |
-| `mammotion/<device>/_last_update_epoch` | unix s | When this device was last refreshed |
+| `mammotion/<device>/online` | 0 / 1 | `0` while the Mammotion cloud reports the mower as offline |
+| `mammotion/<device>/_last_update_epoch` | unix s | When the last data of this device came in. It stops while the mower is silent. |
 
 ## Commands accepted
 

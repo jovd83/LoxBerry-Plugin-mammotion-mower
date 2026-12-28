@@ -417,11 +417,50 @@ def extract_datapoints(device: Any) -> dict[str, Any]:
     sn = _coalesce(device, "device_firmwares", "device_version") or _coalesce(device, "name")
     if sn is not None:
         out["device_name"] = str(sn)
-    online = _coalesce(device, "online")
-    if online is not None:
-        out["online"] = 1 if online else 0
 
     return out
+
+
+def has_reported(device: Any) -> bool:
+    """False while PyMammotion only holds the zeros a new mower object starts with."""
+    dev = _coalesce(device, "report_data", "dev")
+    return dev is None or dev != type(dev)()
+
+
+def is_online(handle: Any) -> bool:
+    """Tell if the mower can be reached, as far as the cloud knows.
+
+    ``device.online`` cannot be used: PyMammotion only ever sets it to True.
+    What the cloud says about the mower is kept in the availability.
+    """
+    ble = _coalesce(handle, "availability", "ble", "value")
+    return ble == "connected" or not _coalesce(handle, "availability", "mqtt_reported_offline")
+
+
+class UpdateTimes:
+    """Remembers for each mower when the last data came in."""
+
+    def __init__(self) -> None:
+        self._seen: dict[str, tuple[Any, ...]] = {}
+        self._epoch: dict[str, int] = {}
+
+    def epoch(self, name: str, handle: Any, device: Any) -> int | None:
+        """Unix time of the last data of this mower, None if there was none yet."""
+        # PyMammotion counts protobuf messages in last_report_at (monotonic clock,
+        # 0 = none). A property push does not count there, but replaces these objects.
+        report_at = _coalesce(handle, "last_report_at") or 0.0
+        data = (_coalesce(device, "report_data"), _coalesce(device, "mqtt_properties"))
+        old = self._seen.get(name)
+        self._seen[name] = (report_at, *data)
+        if old is None:
+            pushed = data[1] is not None or (data[0] is not None and has_reported(device))
+        else:
+            pushed = any(new is not before for new, before in zip(data, old[1:], strict=True))
+        if report_at and (old is None or report_at != old[0]):
+            self._epoch[name] = int(time.time() - max(0.0, time.monotonic() - report_at))
+        elif pushed:
+            self._epoch[name] = int(time.time())
+        return self._epoch.get(name)
 
 
 # ---------------------------------------------------------------------------
@@ -696,6 +735,7 @@ async def amain() -> int:
     # ----- main polling loop -----
     poll_interval = cfg["poll_interval_seconds"]
     log.info("Entering poll loop (interval=%ds, prefix=%s)", poll_interval, prefix)
+    update_times = UpdateTimes()
 
     while not stop_event.is_set():
         cycle_start = time.monotonic()
@@ -709,14 +749,12 @@ async def amain() -> int:
                 raw = getattr(snapshot, "raw", None) if snapshot else None
                 if raw is None:
                     continue
-                points = extract_datapoints(raw)
+                # Without a report there are only zeros, "battery 0 %" would be wrong
+                points = extract_datapoints(raw) if has_reported(raw) else {}
+                points["online"] = 1 if is_online(handle) else 0
+                points["_last_update_epoch"] = update_times.epoch(name, handle, raw)
                 for key, value in points.items():
                     publish_value(mqtt_client, f"{prefix}/{device_seg}/{key}", value)
-                mqtt_client.publish(
-                    f"{prefix}/{device_seg}/_last_update_epoch",
-                    str(int(time.time())),
-                    retain=True,
-                )
             mqtt_client.publish(f"{prefix}/_last_poll_epoch", str(int(time.time())), retain=True)
         except Exception as e:  # noqa: BLE001
             log.exception("Poll cycle failed: %s", e)

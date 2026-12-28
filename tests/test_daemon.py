@@ -94,7 +94,6 @@ def test_extract_datapoints_core():
         location=_Box(RTK=_Box(latitude=0.5, longitude=0.1), position_type=3),
         device_firmwares=_Box(device_version="luba-123456"),
         name="luba",
-        online=True,
     )
 
     out = daemon.extract_datapoints(device)
@@ -115,8 +114,63 @@ def test_extract_datapoints_core():
     assert out["blade_used_time_s"] == 7200
     assert out["blade_used_warn_time_s"] == 10000
     assert out["device_name"] == "luba-123456"
-    assert out["online"] == 1
     assert round(out["rtk_latitude_deg"], 3) == round(0.5 * 180.0 / math.pi, 3)
+
+
+class _Dev:
+    """Like PyMammotion's DeviceData: a new object holds zeros."""
+
+    def __init__(self, battery_val=0):
+        self.battery_val = battery_val
+
+    def __eq__(self, other):
+        return self.battery_val == other.battery_val
+
+    __hash__ = None
+
+
+def _handle(offline=False, ble="unknown", report_at=0.0):
+    availability = _Box(mqtt_reported_offline=offline, ble=_Box(value=ble))
+    return _Box(availability=availability, last_report_at=report_at)
+
+
+def test_has_reported():
+    assert not daemon.has_reported(_Box(report_data=_Box(dev=_Dev())))
+    assert daemon.has_reported(_Box(report_data=_Box(dev=_Dev(87))))
+    # RTK base stations have no report_data, their values are never withheld
+    assert daemon.has_reported(_Box())
+
+
+def test_is_online_uses_what_the_cloud_says():
+    assert daemon.is_online(_handle())
+    assert not daemon.is_online(_handle(offline=True))
+    assert daemon.is_online(_handle(offline=True, ble="connected"))
+    assert daemon.is_online(_Box())  # older PyMammotion without availability
+
+
+def test_update_times_only_move_with_new_data(monkeypatch):
+    clock = _Box(wall=1_800_000_000.0, mono=500.0)
+    monkeypatch.setattr(daemon.time, "time", lambda: clock.wall)
+    monkeypatch.setattr(daemon.time, "monotonic", lambda: clock.mono)
+
+    def later(seconds):
+        clock.wall += seconds
+        clock.mono += seconds
+
+    times = daemon.UpdateTimes()
+    empty = _Box(report_data=_Box(dev=_Dev()), mqtt_properties=None)
+    assert times.epoch("luba", _handle(), empty) is None
+    later(60)
+    assert times.epoch("luba", _handle(), empty) is None
+    # a report came in 10 seconds before this poll
+    full = _Box(report_data=_Box(dev=_Dev(87)), mqtt_properties=None)
+    assert times.epoch("luba", _handle(report_at=clock.mono - 10), full) == clock.wall - 10
+    seen = clock.wall - 10
+    later(60)
+    assert times.epoch("luba", _handle(report_at=550.0), full) == seen
+    # a property push replaces the objects, but does not touch last_report_at
+    pushed = _Box(report_data=_Box(dev=_Dev(86)), mqtt_properties=None)
+    assert times.epoch("luba", _handle(report_at=550.0), pushed) == clock.wall
 
 
 def test_extract_datapoints_handles_missing():
