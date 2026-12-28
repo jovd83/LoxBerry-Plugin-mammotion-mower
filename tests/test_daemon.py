@@ -5,6 +5,7 @@ The daemon module has a hyphenated filename and does import-time setup
 with the LoxBerry dirs pointed at a throwaway temp directory.
 """
 
+import asyncio
 import importlib.util
 import math
 import os
@@ -54,6 +55,77 @@ class _Box:
 
     def __init__(self, **kw):
         self.__dict__.update(kw)
+
+
+class _Client:
+    """Stands in for MammotionClient: one mower, tasks arrive with the sync."""
+
+    def __init__(self, known=(), after_sync=()):
+        self.device = _Box(map=_Box(plan=_plans(*known)))
+        self.after_sync = after_sync
+        self.syncs = 0
+        self.sent = []
+        handle = _Box(snapshot=_Box(raw=self.device))
+        self.device_registry = _Box(get_by_name=lambda _name: handle)
+
+    async def start_plan_sync(self, _name):
+        self.syncs += 1
+        self.device.map.plan.update(_plans(*self.after_sync))
+
+    async def send_command_with_args(self, _name, key, **kwargs):
+        self.sent.append((key, kwargs))
+
+
+def _plans(*names):
+    return {f"id-{i}-{n}": _Box(task_name=n) for i, n in enumerate(names)}
+
+
+def _start(client, payload, monkeypatch):
+    monkeypatch.setattr(daemon, "TASK_LIST_TIMEOUT_S", 0.0)
+    asyncio.run(daemon.handle_command(client, "Luba", "start_saved_task", payload))
+    return client.sent
+
+
+def test_saved_task_is_started_by_name_or_id(monkeypatch):
+    sent = [("single_schedule", {"plan_id": "id-1-Front lawn"})]
+    for payload in ("Front lawn", " front LAWN ", "id-1-Front lawn"):
+        client = _Client(known=("Back", "Front lawn"))
+        assert _start(client, payload, monkeypatch) == sent
+        assert client.syncs == 0
+
+
+def test_saved_task_is_not_started_when_unclear(monkeypatch):
+    assert _start(_Client(known=("Front", "front")), "front", monkeypatch) == []
+    assert _start(_Client(known=("Front", "Back")), "Side", monkeypatch) == []
+    assert _start(_Client(known=("",)), "", monkeypatch) == []
+
+
+def test_unknown_task_is_looked_up_on_the_mower(monkeypatch):
+    client = _Client(after_sync=("New",))
+    monkeypatch.setattr(daemon, "TASK_LIST_TIMEOUT_S", 5.0)
+    asyncio.run(daemon.handle_command(client, "Luba", "start_saved_task", "New"))
+    assert client.syncs == 1
+    assert client.sent == [("single_schedule", {"plan_id": "id-0-New"})]
+
+
+def test_newer_command_wins_while_waiting(monkeypatch):
+    client = _Client(after_sync=("New",))
+    monkeypatch.setattr(daemon, "TASK_LIST_TIMEOUT_S", 5.0)
+
+    async def both():
+        start = asyncio.create_task(daemon.handle_command(client, "Luba", "start_saved_task", "New"))
+        await asyncio.sleep(0.1)
+        await daemon.handle_command(client, "Luba", "return_to_dock", "1")
+        await start
+
+    asyncio.run(both())
+    assert client.sent == [("return_to_dock", {})]
+
+
+def test_task_names_are_published():
+    out = daemon.extract_datapoints(_Box(map=_Box(plan=_plans("Front", "Back"))))
+    assert out["tasks"] == "Back, Front"
+    assert "tasks" not in daemon.extract_datapoints(_Box(map=_Box(plan={})))
 
 
 def test_safe_segment_basic():

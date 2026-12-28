@@ -168,6 +168,7 @@ non-`[A-Za-z0-9_.-]` characters mapped to `_`.
 | `mammotion/<device>/positioning_mode` | enum | RTK fix status |
 | `mammotion/<device>/area_m2` | m² | Area of the current task |
 | `mammotion/<device>/progress_percent` | % | Progress through current task |
+| `mammotion/<device>/tasks` | text | Names of the tasks saved in the Mammotion app, separated by commas |
 | `mammotion/<device>/total_time_min` | minutes | Total time of current task |
 | `mammotion/<device>/left_time_min` | minutes | Remaining time |
 | `mammotion/<device>/mowing_speed_mps` | m/s | Current ground speed |
@@ -198,6 +199,7 @@ mammotion/<device>/set/<command>
 | Command | What it does | Notes |
 |---|---|---|
 | `start_task` | Start the active job | Requires a plan to be set on the device |
+| `start_saved_task` | Start a task saved in the Mammotion app, with the zones stored there | Value: name of the task, see [below](#mow-only-some-zones) |
 | `pause` | Pause the running job | |
 | `resume` | Resume a paused job | |
 | `cancel` | Cancel the running job | |
@@ -211,6 +213,21 @@ mammotion/<device>/set/<command>
 | `move_right` | Emergency nudge right | |
 
 Unknown commands are logged and dropped — they never reach the cloud.
+
+### Mow only some zones
+
+1. In the Mammotion app, create and save a task with the zones you want, for
+   example `Front lawn`.
+2. The topic `mammotion/<device>/tasks` lists the names of all saved tasks.
+3. Publish the name to `mammotion/<device>/set/start_saved_task`, for example:
+
+   ```text
+   mammotion/luba-xxxxxx/set/start_saved_task Front lawn
+   ```
+
+Upper and lower case do not matter. The mower does not start if there is no task
+with this name or if two tasks have the same name, the log says why. After you
+have changed or renamed tasks in the app, send `sync_maps` once.
 
 ## Loxone Config
 

@@ -368,6 +368,11 @@ def extract_datapoints(device: Any) -> dict[str, Any]:
     if knife_height is not None:
         out["blade_height_mm"] = int(knife_height)
 
+    # Tasks saved in the Mammotion app, for start_saved_task
+    plans = _coalesce(device, "map", "plan")
+    if plans:
+        out["tasks"] = ", ".join(sorted(str(p.task_name) for p in plans.values()))
+
     # Maintenance
     mileage = _coalesce(rd, "maintenance", "mileage")
     if mileage is not None:
@@ -477,12 +482,88 @@ def is_permanent_auth_failure(error: BaseException) -> bool:
     return any(pat in msg for pat in _PERMANENT_AUTH_PATTERNS)
 
 
+# How long start_saved_task waits for the task list of the mower
+TASK_LIST_TIMEOUT_S = 15.0
+
+# Number of commands per mower, to notice a newer one while waiting
+_COMMAND_COUNT: dict[str, int] = {}
+
+
+def _saved_tasks(client_pm: Any, device_name: str) -> dict[str, Any]:
+    """Tasks saved in the Mammotion app, {plan id: plan}, as far as they are known."""
+    handle = client_pm.device_registry.get_by_name(device_name)
+    return _coalesce(handle, "snapshot", "raw", "map", "plan") or {}
+
+
+async def sync_tasks(client_pm: Any, device_name: str) -> None:
+    """Ask the mower for its saved tasks. They arrive later, in the background."""
+    try:
+        await client_pm.start_plan_sync(device_name)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Could not ask %s for its saved tasks: %s", device_name, e)
+
+
+def find_task(plans: dict[str, Any], wanted: str) -> str | None:
+    """Plan id of the task with this name (upper/lower case does not matter) or id.
+
+    None if there is no such task. Raises ValueError if the name is not unique,
+    the mower must not start in the wrong zone.
+    """
+    if wanted in plans:
+        return wanted
+    name = wanted.strip().casefold()
+    found = [key for key, plan in plans.items() if str(plan.task_name).strip().casefold() == name]
+    if len(found) > 1:
+        raise ValueError(f"{len(found)} saved tasks have this name, rename them in the app")
+    return found[0] if found else None
+
+
+def _list_complete(plans: dict[str, Any]) -> bool:
+    """The mower sends one task after the other, each with the total number."""
+    return len(plans) >= max((getattr(p, "total_plan_num", 0) for p in plans.values()), default=0)
+
+
+async def start_saved_task(client_pm: Any, device_name: str, wanted: str) -> None:
+    """Start a task saved in the Mammotion app, with the zones and settings stored there."""
+    if not wanted.strip():
+        log.error("start_saved_task for %s needs the name of the task as value", device_name)
+        return
+    count = _COMMAND_COUNT.get(device_name)
+    try:
+        plans = _saved_tasks(client_pm, device_name)
+        plan_id = find_task(plans, wanted)
+        if plan_id is None or not _list_complete(plans):
+            await sync_tasks(client_pm, device_name)
+            end = time.monotonic() + TASK_LIST_TIMEOUT_S
+            while (plan_id is None or not _list_complete(plans)) and time.monotonic() < end:
+                await asyncio.sleep(0.5)
+                plans = _saved_tasks(client_pm, device_name)
+                plan_id = find_task(plans, wanted)
+            if _COMMAND_COUNT.get(device_name) != count:
+                log.warning("Not starting task %r on %s, there is a newer command", wanted, device_name)
+                return
+        if plan_id is None:
+            known = ", ".join(sorted(str(p.task_name) for p in plans.values()))
+            log.error("%s has no saved task %r. Known tasks: %s", device_name, wanted, known or "none")
+            return
+        log.info("Starting saved task %r on %s", wanted, device_name)
+        await client_pm.send_command_with_args(device_name, "single_schedule", plan_id=plan_id)
+    except Exception as e:  # noqa: BLE001
+        log.error("Command start_saved_task %r failed for %s: %s", wanted, device_name, e)
+
+
 async def handle_command(
     client_pm: Any,
     device_name: str,
     command_name: str,
     payload: str,
 ) -> None:
+    _COMMAND_COUNT[device_name] = _COMMAND_COUNT.get(device_name, 0) + 1
+    if command_name == "start_saved_task":
+        await start_saved_task(client_pm, device_name, payload)
+        return
+    if command_name == "sync_maps":
+        await sync_tasks(client_pm, device_name)
     spec = COMMAND_MAP.get(command_name)
     if spec is None:
         log.warning("Ignoring unknown command %r for %s", command_name, device_name)
@@ -653,6 +734,8 @@ async def amain() -> int:
             log.info("Streaming reports started for %s", name)
         except Exception as e:  # noqa: BLE001
             log.warning("Could not start report stream for %s: %s", name, e)
+        if cfg["enable_commands"]:
+            await sync_tasks(pm, name)
 
     # ----- command bridge: subscribe per device -----
     if cfg["enable_commands"]:

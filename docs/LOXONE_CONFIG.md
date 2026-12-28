@@ -91,6 +91,7 @@ command in its UI.
 | Loxone button | MQTT topic | Payload |
 |---|---|---|
 | Start mowing | `mammotion/<device>/set/start_task` | `1` |
+| Mow a saved task (zones) | `mammotion/<device>/set/start_saved_task` | name of the task, e.g. `Front lawn` |
 | Pause | `mammotion/<device>/set/pause` | `1` |
 | Resume | `mammotion/<device>/set/resume` | `1` |
 | Cancel | `mammotion/<device>/set/cancel` | `1` |
