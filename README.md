@@ -9,7 +9,7 @@ back to its dock.
 
 ![LoxBerry](https://img.shields.io/badge/LoxBerry-3.0%2B-green)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
-![Version](https://img.shields.io/badge/version-1.0.1-orange)
+![Version](https://img.shields.io/badge/version-1.1.0-orange)
 
 ## What it does
 
@@ -97,8 +97,8 @@ later changes its allowlist (see [PyMammotion #137](https://github.com/mikey0000
 - Outbound internet access from LoxBerry to:
   - `*.mammotion.com` and the Aliyun IoT MQTT endpoint (for the mower link)
   - `github.com` (for the one-time Python 3.13 download — see below)
-- **Python 3.13** at install time. LoxBerry 3.x ships Python **3.11**, which
-  is too old for PyMammotion (it uses Python 3.12+ f-string syntax — PEP 701).
+- **Python 3.13 or newer** at install time. The tested PyMammotion 0.12.0
+  requires Python 3.13. LoxBerry 3.x ships Python **3.11**.
   The plugin's `postinstall.sh` detects this and **downloads a standalone
   Python 3.13** (≈30 MB) from
   [astral-sh/python-build-standalone](https://github.com/astral-sh/python-build-standalone)
@@ -110,7 +110,7 @@ later changes its allowlist (see [PyMammotion #137](https://github.com/mikey0000
 
 ## Installation
 
-1. Download `mammotion-mower-1.0.1.zip` from
+1. Download `mammotion-mower-1.1.0.zip` from
    [GitHub Releases](https://github.com/jovd83/LoxBerry-Plugin-mammotion-mower/releases).
 2. Open the LoxBerry web UI → *Plugin Install*.
 3. Upload the ZIP and confirm with the SecurePIN.
@@ -120,12 +120,18 @@ later changes its allowlist (see [PyMammotion #137](https://github.com/mikey0000
      `/opt/loxberry/data/plugins/mammotion-mower/python-standalone/`,
      because LoxBerry's system Python (3.11) is too old.
    - Creates a venv at `/opt/loxberry/data/plugins/mammotion-mower/venv`.
-   - `pip install pymammotion paho-mqtt` into it (~50 MB of deps).
+   - Installs the tested PyMammotion 0.12.0, `packaging` and `paho-mqtt`
+     into it, then verifies that `MammotionClient` imports.
 5. Open *Plugins → Mammotion Mower*, tick **Enabled**, enter your account
    email + password, click **Save and restart daemon**.
 
 The daemon will soft-exit with a clear log line if either *Enabled* is off or
 credentials are missing, so the plugin never logs noisy errors during install.
+
+Upgrades preserve your account and settings, stop the old daemon and restart
+the new one when enabled. The temporary backup is private and deleted after
+restoration. Uninstalling stops the daemon, including if its pidfile is missing.
+See [CHANGELOG.md](CHANGELOG.md) for contributor credits and behavior changes.
 
 ## Configuration
 
@@ -168,6 +174,7 @@ non-`[A-Za-z0-9_.-]` characters mapped to `_`.
 | `mammotion/<device>/positioning_mode` | enum | RTK fix status |
 | `mammotion/<device>/area_m2` | m² | Area of the current task |
 | `mammotion/<device>/progress_percent` | % | Progress through current task |
+| `mammotion/<device>/tasks` | text | Names of tasks saved in the app, separated by commas |
 | `mammotion/<device>/total_time_min` | minutes | Total time of current task |
 | `mammotion/<device>/left_time_min` | minutes | Remaining time |
 | `mammotion/<device>/mowing_speed_mps` | m/s | Current ground speed |
@@ -183,13 +190,14 @@ non-`[A-Za-z0-9_.-]` characters mapped to `_`.
 | `mammotion/<device>/rtk_longitude_deg` | ° | Live mower position |
 | `mammotion/<device>/position_type` | enum | GPS / RTK / VIO fused |
 | `mammotion/<device>/device_name` | string | Device serial / name |
-| `mammotion/<device>/online` | 0 / 1 | Cloud-reported online flag |
-| `mammotion/<device>/_last_update_epoch` | unix s | When this device was last refreshed |
+| `mammotion/<device>/online` | 0 / 1 | `0` while the Mammotion cloud reports the mower as offline |
+| `mammotion/<device>/_last_update_epoch` | unix s | When the last data of this device came in. It stops while the mower is silent. |
 
 ## Commands accepted
 
 Publish any non-empty payload (the command name is in the topic, not in the
-body) to:
+body) to the simple trigger commands. `start_saved_task` requires a task name
+or ID, and movement nudges require explicit JSON speed as described below:
 
 ```text
 mammotion/<device>/set/<command>
@@ -198,6 +206,7 @@ mammotion/<device>/set/<command>
 | Command | What it does | Notes |
 |---|---|---|
 | `start_task` | Start the active job | Requires a plan to be set on the device |
+| `start_saved_task` | Mow the zones in a saved app task | Payload: task name or plan ID; see below |
 | `pause` | Pause the running job | |
 | `resume` | Resume a paused job | |
 | `cancel` | Cancel the running job | |
@@ -205,12 +214,29 @@ mammotion/<device>/set/<command>
 | `leave_dock` | Manual undock | |
 | `sync_maps` | Re-fetch map / plan data from the device | |
 | `restart_mower` | Reboot the mower (use sparingly) | |
-| `move_forward` | Emergency nudge forward | Small jog only |
-| `move_back` | Emergency nudge back | |
-| `move_left` | Emergency nudge left | |
-| `move_right` | Emergency nudge right | |
+| `move_forward` | Emergency nudge forward | JSON `{"speed":0.2}`; speed > 0 and <= 0.4 |
+| `move_back` | Emergency nudge back | Same explicit JSON speed |
+| `move_left` | Emergency nudge left | Same explicit JSON speed |
+| `move_right` | Emergency nudge right | Same explicit JSON speed |
 
 Unknown commands are logged and dropped — they never reach the cloud.
+Retained commands that the broker repeats after a (re)connect are dropped, too,
+so an old `start_task` cannot move the mower again.
+Since 1.1.0, nudges supply the speed required by PyMammotion. Plain `1` triggers
+are rejected for nudges; configure the explicit JSON payload deliberately.
+
+### Mow only some zones
+
+1. Save a task in the Mammotion app containing the zones you want, for example
+   `Front lawn`.
+2. Read `mammotion/<device>/tasks` to see the saved task names.
+3. Publish `Front lawn` to `mammotion/<device>/set/start_saved_task` as a
+   non-retained message. The task's saved zones and mowing settings are used.
+
+Names are matched without case sensitivity. Empty, unknown or duplicate names
+are rejected. The plugin waits up to 15 seconds for a complete task list and
+does not start if it remains incomplete. A newer command cancels a pending
+start. After changing tasks in the app, send `sync_maps` to refresh them.
 
 ## Loxone Config
 
@@ -232,7 +258,9 @@ Input and Virtual Output mapping examples.
 | Daemon shows *not configured* | Tick *Enabled* and enter both email + password |
 | Daemon shows *stopped* with a *Last failure* banner | Read the banner — it shows the actual upstream error verbatim. The banner pulls the most recent `ERROR`/`CRITICAL` line from `mammotion-mower.log` and is also published as `mammotion/_last_error` on MQTT. |
 | Daemon shows *stopped (stale pidfile)* | Should be rare since v0.1.1 (the daemon cleans its own pidfile on every exit path via `atexit`). If you see it, the process was killed without running its handlers (e.g. `kill -9` or OOM). Delete `/opt/loxberry/log/plugins/mammotion-mower/mammotion-mower.pid` and click *Save and restart daemon*. |
-| `pymammotion is not installed` in the log | Re-run `postinstall.sh` or `su loxberry -c '/opt/loxberry/data/plugins/mammotion-mower/venv/bin/pip install pymammotion'` |
+| PyMammotion import fails, including `No module named packaging` | Upgrade to 1.1.0 or re-run the installed `postinstall.sh`. Use the exact venv interpreter printed in the error if repairing manually; installing into the system Python does not repair the plugin venv. |
+| NumPy tries to compile on `armv7l` / 32-bit ARM | This plugin supports `aarch64` and `x86_64`. Use a 64-bit LoxBerry OS. Installing a compiler alone is not a supported 32-bit installation path. |
+| No reports yet, but old zero values remain in MQTT | Older releases may have retained initial zeros. These remain until the first genuine device report replaces them. Check `online` and `_last_update_epoch`; `_last_poll_epoch` is daemon health only. |
 | `SyntaxError: f-string: unmatched '('` in stderr | Plugin venv is using Python 3.11 instead of the bundled standalone 3.13. Run `rm -rf /opt/loxberry/data/plugins/mammotion-mower/venv /opt/loxberry/data/plugins/mammotion-mower/python-standalone` then `bash /opt/loxberry/data/system/install/mammotion-mower/postinstall.sh` to rebuild. |
 | Postinstall download fails behind a proxy | Set `https_proxy` in `/etc/environment` before installing, or manually drop a python-build-standalone tarball into `/opt/loxberry/data/plugins/mammotion-mower/python-standalone/` and extract |
 | Cloud login fails immediately | Wrong email/password, or the same account is logged into the phone app. Switch to a shared secondary account. |
@@ -262,5 +290,5 @@ at any time.
 
 Apache License 2.0. See [LICENSE](LICENSE).
 
-PyMammotion itself is also Apache 2.0 — see
+The separately installed PyMammotion 0.12.0 dependency is GPL-3.0 — see
 <https://github.com/mikey0000/PyMammotion>.

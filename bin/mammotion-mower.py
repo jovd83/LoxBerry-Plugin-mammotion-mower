@@ -22,9 +22,8 @@ Inbound commands (when enable_commands=true):
   Subscribe to <prefix>/<device_id>/set/<command>
   Translate to MammotionClient.send_command_with_args(...).
 
-Configuration is read from $LBPCONFIGDIR/default.json (overwritten on every
-plugin install — that's the documented LoxBerry pattern; the user re-enters
-credentials after each upgrade).
+Configuration is read from $LBPCONFIGDIR/default.json. The LoxBerry installer
+replaces it on every update; preupgrade.sh and postupgrade.sh keep the settings.
 """
 
 from __future__ import annotations
@@ -51,7 +50,7 @@ BASE_DIR = Path(__file__).resolve().parent
 CONFIG_DIR = Path(os.environ.get("LBPCONFIGDIR") or BASE_DIR.parent / "config")
 LOG_DIR = Path(os.environ.get("LBPLOGDIR") or BASE_DIR.parent / "logs")
 DATA_DIR = Path(os.environ.get("LBPDATADIR") or BASE_DIR.parent / "data")
-SYS_CFG_DIR = Path(os.environ.get("LBSCONFIG") or "/opt/loxberry/config/system")
+SYS_CFG_DIR = Path(os.environ.get("LBSCONFIG") or Path(os.environ.get("LBHOMEDIR", str(BASE_DIR.parent))) / "config/system")
 
 CONFIG_FILE = CONFIG_DIR / "default.json"
 LOG_FILE = LOG_DIR / f"{PLUGIN_NAME}.log"
@@ -223,8 +222,25 @@ import paho.mqtt.client as mqtt_client_mod  # noqa: E402
 
 _PUBLISHED_CACHE: dict[str, str] = {}
 
+# Command topics of the mowers, filled once the devices are known.
+_COMMAND_TOPICS: list[str] = []
 
-def build_mqtt_client(cfg: dict[str, Any]) -> "mqtt_client_mod.Client":
+
+def subscribe_command_topics(client: mqtt_client_mod.Client) -> None:
+    """Subscribe to all command topics.
+
+    The broker forgets the subscriptions when the connection ends (clean
+    session), so this has to run after every connect, not only once.
+    """
+    for topic in _COMMAND_TOPICS:
+        rc, _mid = client.subscribe(topic, qos=0)
+        if rc == 0:
+            log.info("Subscribed to command topic %s", topic)
+        else:
+            log.warning("Not connected, will subscribe to %s after the next connect", topic)
+
+
+def build_mqtt_client(cfg: dict[str, Any]) -> mqtt_client_mod.Client:
     if cfg["use_loxberry_mqtt"]:
         discovered = load_loxberry_mqtt_creds()
         if discovered:
@@ -262,6 +278,7 @@ def build_mqtt_client(cfg: dict[str, Any]) -> "mqtt_client_mod.Client":
             log.info("MQTT connected to %s:%s", host, port)
             _PUBLISHED_CACHE.clear()
             c.publish(will_topic, "online", retain=True)
+            subscribe_command_topics(c)
         else:
             log.error("MQTT connect failed: rc=%s", rc)
 
@@ -276,7 +293,7 @@ def build_mqtt_client(cfg: dict[str, Any]) -> "mqtt_client_mod.Client":
     return client
 
 
-def publish_value(client: "mqtt_client_mod.Client", topic: str, value: Any) -> None:
+def publish_value(client: mqtt_client_mod.Client, topic: str, value: Any) -> None:
     """Publish a value, but only when it changed since last publish (retained)."""
     if value is None:
         return
@@ -368,6 +385,11 @@ def extract_datapoints(device: Any) -> dict[str, Any]:
     if knife_height is not None:
         out["blade_height_mm"] = int(knife_height)
 
+    # Tasks saved in the Mammotion app, for start_saved_task
+    plans = _coalesce(device, "map", "plan")
+    if plans:
+        out["tasks"] = ", ".join(sorted(str(p.task_name) for p in plans.values()))
+
     # Maintenance
     mileage = _coalesce(rd, "maintenance", "mileage")
     if mileage is not None:
@@ -417,11 +439,50 @@ def extract_datapoints(device: Any) -> dict[str, Any]:
     sn = _coalesce(device, "device_firmwares", "device_version") or _coalesce(device, "name")
     if sn is not None:
         out["device_name"] = str(sn)
-    online = _coalesce(device, "online")
-    if online is not None:
-        out["online"] = 1 if online else 0
 
     return out
+
+
+def has_reported(device: Any) -> bool:
+    """False while PyMammotion only holds the zeros a new mower object starts with."""
+    dev = _coalesce(device, "report_data", "dev")
+    return dev is None or dev != type(dev)()
+
+
+def is_online(handle: Any) -> bool:
+    """Tell if the mower can be reached, as far as the cloud knows.
+
+    ``device.online`` cannot be used: PyMammotion only ever sets it to True.
+    What the cloud says about the mower is kept in the availability.
+    """
+    ble = _coalesce(handle, "availability", "ble", "value")
+    return ble == "connected" or not _coalesce(handle, "availability", "mqtt_reported_offline")
+
+
+class UpdateTimes:
+    """Remembers for each mower when the last data came in."""
+
+    def __init__(self) -> None:
+        self._seen: dict[str, tuple[Any, ...]] = {}
+        self._epoch: dict[str, int] = {}
+
+    def epoch(self, name: str, handle: Any, device: Any) -> int | None:
+        """Unix time of the last data of this mower, None if there was none yet."""
+        # PyMammotion counts protobuf messages in last_report_at (monotonic clock,
+        # 0 = none). A property push does not count there, but replaces these objects.
+        report_at = _coalesce(handle, "last_report_at") or 0.0
+        data = (_coalesce(device, "report_data"), _coalesce(device, "mqtt_properties"))
+        old = self._seen.get(name)
+        self._seen[name] = (report_at, *data)
+        if old is None:
+            pushed = data[1] is not None or (data[0] is not None and has_reported(device))
+        else:
+            pushed = any(new is not before for new, before in zip(data, old[1:], strict=True))
+        if report_at and (old is None or report_at != old[0]):
+            self._epoch[name] = int(time.time() - max(0.0, time.monotonic() - report_at))
+        elif pushed:
+            self._epoch[name] = int(time.time())
+        return self._epoch.get(name)
 
 
 # ---------------------------------------------------------------------------
@@ -430,6 +491,15 @@ def extract_datapoints(device: Any) -> dict[str, Any]:
 # Map of MQTT command names → (pymammotion command, kwargs adapter)
 # Each adapter takes the raw payload string and returns kwargs for
 # MammotionClient.send_command_with_args(device_name, cmd, **kwargs).
+def movement_args(payload: str, axis: str = "linear") -> dict[str, float]:
+    """Require an explicit, bounded speed; legacy trigger payloads cannot move a mower."""
+    value = json.loads(payload)
+    speed = value.get("speed") if isinstance(value, dict) else None
+    if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 0 < speed <= 0.4:
+        raise ValueError('Nudges require {"speed": 0.2}, with speed greater than 0 and at most 0.4')
+    return {axis: float(speed)}
+
+
 COMMAND_MAP: dict[str, tuple[str, Any]] = {
     "start_task":          ("start_job",            lambda _p: {}),
     "pause":               ("pause_execute_task",   lambda _p: {}),
@@ -437,13 +507,17 @@ COMMAND_MAP: dict[str, tuple[str, Any]] = {
     "cancel":              ("cancel_job",           lambda _p: {}),
     "return_to_dock":      ("return_to_dock",       lambda _p: {}),
     "leave_dock":          ("leave_dock",           lambda _p: {}),
-    "move_forward":        ("move_forward",         lambda _p: {}),
-    "move_back":           ("move_back",            lambda _p: {}),
-    "move_left":           ("move_left",            lambda _p: {}),
-    "move_right":          ("move_right",           lambda _p: {}),
-    "sync_maps":           ("sync_maps",            lambda _p: {}),
-    "restart_mower":       ("reboot_system",        lambda _p: {}),
+    "move_forward":        ("move_forward",         movement_args),
+    "move_back":           ("move_back",            movement_args),
+    "move_left":           ("move_left",            lambda p: movement_args(p, "angular")),
+    "move_right":          ("move_right",           lambda p: movement_args(p, "angular")),
+    "sync_maps":           ("start_map_sync",       lambda _p: {}),
+    "restart_mower":       ("remote_restart",       lambda _p: {}),
 }
+
+# These are methods of MammotionClient itself, not commands for
+# send_command_with_args().
+CLIENT_METHODS = frozenset({"start_map_sync"})
 
 
 # ---------------------------------------------------------------------------
@@ -477,12 +551,94 @@ def is_permanent_auth_failure(error: BaseException) -> bool:
     return any(pat in msg for pat in _PERMANENT_AUTH_PATTERNS)
 
 
+# How long start_saved_task waits for the task list of the mower
+TASK_LIST_TIMEOUT_S = 15.0
+
+# Number of commands per mower, to notice a newer one while waiting
+_COMMAND_COUNT: dict[str, int] = {}
+
+
+def _saved_tasks(client_pm: Any, device_name: str) -> dict[str, Any]:
+    """Tasks saved in the Mammotion app, {plan id: plan}, as far as they are known."""
+    handle = client_pm.device_registry.get_by_name(device_name)
+    return _coalesce(handle, "snapshot", "raw", "map", "plan") or {}
+
+
+async def sync_tasks(client_pm: Any, device_name: str) -> None:
+    """Ask the mower for its saved tasks. They arrive later, in the background."""
+    try:
+        await client_pm.start_plan_sync(device_name)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Could not ask %s for its saved tasks: %s", device_name, e)
+
+
+def find_task(plans: dict[str, Any], wanted: str) -> str | None:
+    """Plan id of the task with this name (upper/lower case does not matter) or id.
+
+    None if there is no such task. Raises ValueError if the name is not unique,
+    the mower must not start in the wrong zone.
+    """
+    if wanted in plans:
+        return wanted
+    name = wanted.strip().casefold()
+    found = [key for key, plan in plans.items() if str(plan.task_name).strip().casefold() == name]
+    if len(found) > 1:
+        raise ValueError(f"{len(found)} saved tasks have this name, rename them in the app")
+    return found[0] if found else None
+
+
+def _list_complete(plans: dict[str, Any]) -> bool:
+    """The mower sends one task after the other, each with the total number."""
+    return len(plans) >= max((getattr(p, "total_plan_num", 0) for p in plans.values()), default=0)
+
+
+async def start_saved_task(client_pm: Any, device_name: str, wanted: str) -> None:
+    """Start a task saved in the Mammotion app, with the zones and settings stored there."""
+    if not wanted.strip():
+        log.error("start_saved_task for %s needs the name of the task as value", device_name)
+        return
+    count = _COMMAND_COUNT.get(device_name)
+    try:
+        plans = _saved_tasks(client_pm, device_name)
+        plan_id = find_task(plans, wanted)
+        if plan_id is None or not _list_complete(plans):
+            await sync_tasks(client_pm, device_name)
+            end = time.monotonic() + TASK_LIST_TIMEOUT_S
+            while (plan_id is None or not _list_complete(plans)) and time.monotonic() < end:
+                await asyncio.sleep(0.5)
+                if _COMMAND_COUNT.get(device_name) != count:
+                    log.warning("Not starting task %r on %s, there is a newer command", wanted, device_name)
+                    return
+                plans = _saved_tasks(client_pm, device_name)
+                plan_id = find_task(plans, wanted)
+            if _COMMAND_COUNT.get(device_name) != count:
+                log.warning("Not starting task %r on %s, there is a newer command", wanted, device_name)
+                return
+        if not _list_complete(plans):
+            log.error("Not starting task %r on %s: saved task list is incomplete", wanted, device_name)
+            return
+        if plan_id is None:
+            known = ", ".join(sorted(str(p.task_name) for p in plans.values()))
+            log.error("%s has no saved task %r. Known tasks: %s", device_name, wanted, known or "none")
+            return
+        log.info("Starting saved task %r on %s", wanted, device_name)
+        await client_pm.send_command_with_args(device_name, "single_schedule", plan_id=plan_id)
+    except Exception as e:  # noqa: BLE001
+        log.error("Command start_saved_task %r failed for %s: %s", wanted, device_name, e)
+
+
 async def handle_command(
     client_pm: Any,
     device_name: str,
     command_name: str,
     payload: str,
 ) -> None:
+    _COMMAND_COUNT[device_name] = _COMMAND_COUNT.get(device_name, 0) + 1
+    if command_name == "start_saved_task":
+        await start_saved_task(client_pm, device_name, payload)
+        return
+    if command_name == "sync_maps":
+        await sync_tasks(client_pm, device_name)
     spec = COMMAND_MAP.get(command_name)
     if spec is None:
         log.warning("Ignoring unknown command %r for %s", command_name, device_name)
@@ -495,7 +651,10 @@ async def handle_command(
         return
     log.info("Dispatch %s -> %s(%s) kwargs=%s", device_name, command_name, pm_cmd, kwargs)
     try:
-        await client_pm.send_command_with_args(device_name, pm_cmd, **kwargs)
+        if pm_cmd in CLIENT_METHODS:
+            await getattr(client_pm, pm_cmd)(device_name, **kwargs)
+        else:
+            await client_pm.send_command_with_args(device_name, pm_cmd, **kwargs)
     except Exception as e:  # noqa: BLE001
         log.error("Command %s failed for %s: %s", command_name, device_name, e)
 
@@ -521,10 +680,10 @@ async def amain() -> int:
         from pymammotion.client import MammotionClient
     except ImportError as e:
         log.error(
-            "pymammotion is not installed: %s. Install it manually with: "
-            "/opt/loxberry/data/plugins/%s/venv/bin/pip install pymammotion",
+            "PyMammotion could not be imported: %s. Repair the plugin venv with: "
+            "%s -m pip install 'pymammotion==0.12.0' packaging 'paho-mqtt>=1.6,<3'",
             e,
-            PLUGIN_NAME,
+            sys.executable,
         )
         return 0
 
@@ -551,6 +710,8 @@ async def amain() -> int:
 
     stop_event = asyncio.Event()
 
+    final_status = "offline"
+
     # PyMammotion's TokenManager runs its own background refresh. When all
     # recovery attempts (relogin, token refresh, reconnect) are exhausted, it
     # fires on_unrecoverable_auth_error. The HA integration treats this as a
@@ -560,8 +721,14 @@ async def amain() -> int:
     # picks them up. Without this wire-up the failure happens inside an
     # asyncio Task we never await, so it would silently terminate the loop
     # and leave a stale pidfile (which is the exact bug 0.1.0 had).
-    async def _on_unrecoverable_auth(exc: BaseException) -> None:
-        detail = redact_secret(exc, cfg["account_password"])[:240]
+    #
+    # PyMammotion up to 0.7.131 passes only the exception, newer versions pass
+    # (account_id, transport_type, exc). It suppresses errors raised in here,
+    # so a wrong signature would go unnoticed.
+    async def _on_unrecoverable_auth(*args: Any) -> None:
+        nonlocal final_status
+        final_status = "auth_failed"  # keep it when the loop below shuts down
+        detail = redact_secret(args[-1], cfg["account_password"])[:240]
         log.error(
             "PyMammotion reports unrecoverable auth error: %s. "
             "Stopping cleanly. Re-enter credentials and click 'Save and restart daemon'.",
@@ -621,7 +788,7 @@ async def amain() -> int:
             try:
                 await asyncio.wait_for(stop_event.wait(), timeout=delay)
                 return 0
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
     if not login_ok:
@@ -653,6 +820,8 @@ async def amain() -> int:
             log.info("Streaming reports started for %s", name)
         except Exception as e:  # noqa: BLE001
             log.warning("Could not start report stream for %s: %s", name, e)
+        if cfg["enable_commands"]:
+            await sync_tasks(pm, name)
 
     # ----- command bridge: subscribe per device -----
     if cfg["enable_commands"]:
@@ -664,6 +833,11 @@ async def amain() -> int:
             except Exception:  # noqa: BLE001
                 payload = ""
             log.debug("Command MQTT in: %s payload=%r", msg.topic, payload)
+            # The broker repeats retained messages on every subscribe. An old
+            # "start_task" must not move the mower again after a reconnect.
+            if msg.retain:
+                log.info("Ignoring old retained command on %s", msg.topic)
+                return
             # Topic shape: <prefix>/<device>/<suffix>/<command>
             parts = msg.topic.split("/")
             if len(parts) < 4:
@@ -684,11 +858,8 @@ async def amain() -> int:
             )
 
         mqtt_client.on_message = _on_command_message
-        for name in device_names:
-            seg = safe_segment(name)
-            sub_topic = f"{prefix}/{seg}/{suffix}/+"
-            mqtt_client.subscribe(sub_topic, qos=0)
-            log.info("Subscribed to command topic %s", sub_topic)
+        _COMMAND_TOPICS[:] = [f"{prefix}/{safe_segment(name)}/{suffix}/+" for name in device_names]
+        subscribe_command_topics(mqtt_client)
 
     # ----- publish health -----
     mqtt_client.publish(f"{prefix}/_status", "online", retain=True)
@@ -696,6 +867,7 @@ async def amain() -> int:
     # ----- main polling loop -----
     poll_interval = cfg["poll_interval_seconds"]
     log.info("Entering poll loop (interval=%ds, prefix=%s)", poll_interval, prefix)
+    update_times = UpdateTimes()
 
     while not stop_event.is_set():
         cycle_start = time.monotonic()
@@ -709,34 +881,32 @@ async def amain() -> int:
                 raw = getattr(snapshot, "raw", None) if snapshot else None
                 if raw is None:
                     continue
-                points = extract_datapoints(raw)
+                # Without a report there are only zeros, "battery 0 %" would be wrong
+                points = extract_datapoints(raw) if has_reported(raw) else {}
+                points["online"] = 1 if is_online(handle) else 0
+                points["_last_update_epoch"] = update_times.epoch(name, handle, raw)
                 for key, value in points.items():
                     publish_value(mqtt_client, f"{prefix}/{device_seg}/{key}", value)
-                mqtt_client.publish(
-                    f"{prefix}/{device_seg}/_last_update_epoch",
-                    str(int(time.time())),
-                    retain=True,
-                )
             mqtt_client.publish(f"{prefix}/_last_poll_epoch", str(int(time.time())), retain=True)
-        except Exception as e:  # noqa: BLE001
-            log.exception("Poll cycle failed: %s", e)
+        except Exception:
+            log.exception("Poll cycle failed")
             mqtt_client.publish(f"{prefix}/_status", "error", retain=True)
 
         elapsed = time.monotonic() - cycle_start
         sleep_for = max(1.0, poll_interval - elapsed)
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=sleep_for)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
 
     # ----- shutdown -----
     log.info("Stopping MammotionClient")
     try:
         await asyncio.wait_for(pm.stop(), timeout=10.0)
-    except (asyncio.TimeoutError, Exception) as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
         log.warning("Error during MammotionClient shutdown: %s", e)
-    mqtt_client.publish(f"{prefix}/_status", "offline", retain=True)
-    time.sleep(0.5)
+    mqtt_client.publish(f"{prefix}/_status", final_status, retain=True)
+    await asyncio.sleep(0.5)
     mqtt_client.loop_stop()
     mqtt_client.disconnect()
     log.info("Daemon exited cleanly")
@@ -748,8 +918,8 @@ def main() -> int:
         return asyncio.run(amain())
     except KeyboardInterrupt:
         return 0
-    except Exception as e:  # noqa: BLE001
-        log.exception("Fatal error: %s", e)
+    except Exception:
+        log.exception("Fatal error")
         return 1
 
 

@@ -16,7 +16,7 @@ set -eu
 BASENAME="mammotion-mower"
 
 # LoxBerry installs this script as
-#   /opt/loxberry/system/daemons/plugins/<PLUGINDIR>
+#   $LBHOMEDIR/system/daemons/plugins/<PLUGINDIR>
 # where PLUGINDIR may carry a uniqueness suffix (_ac3, _b7f, …).
 # Derive it from $0 so all constructed paths stay consistent regardless of
 # what LoxBerry chose as the install folder.

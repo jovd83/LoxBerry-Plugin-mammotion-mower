@@ -1,2 +1,3 @@
-pymammotion>=0.5.45
-paho-mqtt>=1.6
+pymammotion==0.12.0
+packaging
+paho-mqtt>=1.6,<3

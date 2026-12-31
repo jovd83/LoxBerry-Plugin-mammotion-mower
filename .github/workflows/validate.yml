@@ -16,18 +16,25 @@ jobs:
           python-version: "3.13"
 
       - name: Install tooling and runtime deps
-        run: python -m pip install --upgrade pip paho-mqtt ruff pytest
+        run: |
+          sudo apt-get update && sudo apt-get install -y mosquitto
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt ruff pytest pip-audit
 
       - name: Python byte-compile
         run: python -m py_compile bin/mammotion-mower.py
 
       - name: Ruff lint
-        run: ruff check bin/mammotion-mower.py tests/
+        run: ruff check bin/mammotion-mower.py tests/ scripts/
 
       - name: Bash syntax check
         run: |
           bash -n daemon/daemon
           bash -n postinstall.sh
+          bash -n preroot.sh
+          bash -n preupgrade.sh
+          bash -n postupgrade.sh
+          bash -n uninstall/uninstall
 
       - name: JSON validity
         run: python -m json.tool config/default.json > /dev/null
@@ -45,5 +52,13 @@ jobs:
           echo "plugin.cfg=$pcfg release.cfg=$rcfg"
           [ "$pcfg" = "$rcfg" ] || { echo "VERSION mismatch between plugin.cfg and release.cfg"; exit 1; }
 
-      - name: Unit tests
+      - name: Unit, lifecycle and MQTT integration tests
+        env:
+          MAMMOTION_MQTT_TEST: "1"
         run: pytest -q
+
+      - name: Runtime dependency advisory scan
+        run: pip-audit -r requirements.txt
+
+      - name: Build install ZIP
+        run: python scripts/build_release.py

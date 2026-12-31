@@ -1,0 +1,49 @@
+#!/bin/bash
+# uninstall — LoxBerry runs this as root before it deletes the files of the
+# plugin. It is not called for updates.
+#
+# Without it the daemon goes on running until the next reboot: still logged in
+# to the Mammotion cloud and still taking mower commands from MQTT.
+#
+# Arguments: 1 = temp name, 2 = plugin name, 3 = plugin folder, 4 = version,
+#            5 = LoxBerry base folder
+
+# Match the exact script argument, including when started as python or
+# python3.13, and avoid interpreting folder names as regular expressions.
+python3 - "$5/bin/plugins/$3/mammotion-mower.py" <<'PY'
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+script = os.fsencode(sys.argv[1])
+
+def matches(pid):
+    if int(pid) == os.getpid():
+        return False
+    try:
+        args = (Path('/proc') / str(pid) / 'cmdline').read_bytes().split(b'\0')
+        return bool(args[0]) and Path(os.fsdecode(args[0])).name.startswith('python') and len(args) > 1 and args[1] == script
+    except (OSError, ValueError):
+        return False
+
+def send(pid, sig):
+    try:
+        if matches(pid):
+            os.kill(pid, sig)
+    except ProcessLookupError:
+        pass
+
+pids = [int(p.name) for p in Path('/proc').iterdir() if p.name.isdigit() and matches(p.name)]
+print('[uninstall] stopping the daemon')
+for pid in pids:
+    send(pid, signal.SIGTERM)
+deadline = time.monotonic() + 15
+while any(matches(pid) for pid in pids) and time.monotonic() < deadline:
+    time.sleep(0.1)
+for pid in pids:
+    if matches(pid):
+        send(pid, signal.SIGKILL)
+        print('[uninstall] daemon did not stop within 15 seconds and was killed')
+PY

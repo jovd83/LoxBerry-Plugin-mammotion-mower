@@ -242,11 +242,11 @@
               Subscribe to command topics and forward them to the mower
             </label>
             <p class="help-block">
-              Loxone publishes a payload (any string &mdash; the command name
-              is in the topic) to
+              Loxone publishes trigger commands to
               <code><TMPL_VAR NAME="MQTT_TOPIC_PREFIX" ESCAPE=HTML>/&lt;device&gt;/<TMPL_VAR NAME="COMMAND_TOPIC_SUFFIX" ESCAPE=HTML>/&lt;command&gt;</code>.
               Supported commands:
               <code>start_task</code>,
+              <code>start_saved_task</code>,
               <code>pause</code>,
               <code>resume</code>,
               <code>cancel</code>,
@@ -258,6 +258,11 @@
               <code>move_back</code>,
               <code>move_left</code>,
               <code>move_right</code>.
+              For <code>start_saved_task</code>, send the name of a task saved
+              in the Mammotion app (for example <code>Front lawn</code>).
+              That task determines the zones to mow. Nudge commands require
+              explicit JSON such as <code>{&quot;speed&quot;:0.2}</code>, with speed
+              greater than zero and at most 0.4. Use non-retained messages.
             </p>
           </div>
         </div>
