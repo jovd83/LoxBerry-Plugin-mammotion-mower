@@ -37,6 +37,12 @@ HTMLAUTHDIR="$LBHOMEDIR/webfrontend/htmlauth/plugins/$PLUGINDIR"
 DATADIR="$LBHOMEDIR/data/plugins/$PLUGINDIR"
 VENVDIR="$DATADIR/venv"
 STANDALONE_DIR="$DATADIR/python-standalone"
+HEADLESS_WHEEL="$LBHOMEDIR/bin/plugins/$PLUGINDIR/vendor/pymammotion-0.12.0+loxberry.1-py3-none-any.whl"
+HEADLESS_SHA256="fe14cb0fedb67bcc62a7d0c36111a4d6ec51401c3058eea3dbefb00917960ac5"
+if ! printf '%s  %s\n' "$HEADLESS_SHA256" "$HEADLESS_WHEEL" | sha256sum --check --status; then
+    echo "[postinstall] ERROR: bundled headless client is missing or its SHA256 differs" >&2
+    exit 1
+fi
 
 # python-build-standalone release pin — bump as needed.
 PBS_TAG="20260510"
@@ -133,6 +139,10 @@ if [ -x "$VENVDIR/bin/python3" ] && ! "$VENVDIR/bin/python3" -c 'import sys; sys
     echo "[postinstall] replacing venv with an unsupported Python version"
     rm -rf "$VENVDIR"
 fi
+if [ -f "$VENVDIR/pyvenv.cfg" ] && grep -q '^include-system-site-packages = true' "$VENVDIR/pyvenv.cfg"; then
+    echo "[postinstall] replacing venv that inherits system packages"
+    rm -rf "$VENVDIR"
+fi
 # Drop any stale incomplete venv from a previous failed install.
 if [ -d "$VENVDIR" ] && [ ! -x "$VENVDIR/bin/python3" ]; then
     echo "[postinstall] removing stale incomplete venv at $VENVDIR"
@@ -141,14 +151,8 @@ fi
 
 if [ ! -x "$VENVDIR/bin/python3" ]; then
     echo "[postinstall] creating venv at $VENVDIR (interpreter: $PYTHON_BIN)"
-    # Standalone python ships its own pip, so --without-pip + ensurepip isn't
-    # needed. The system python may need --system-site-packages for paho.
-    if [[ "$PYTHON_BIN" == "$STANDALONE_DIR/"* ]]; then
-        VENV_FLAGS=""
-    else
-        VENV_FLAGS="--system-site-packages"
-    fi
-    if run_as_loxberry "'$PYTHON_BIN' -m venv $VENV_FLAGS '$VENVDIR' 2>&1"; then
+    # Keep system orjson/Pillow packages outside this plugin's environment.
+    if run_as_loxberry "'$PYTHON_BIN' -m venv '$VENVDIR' 2>&1"; then
         echo "[postinstall] venv created"
     else
         echo "[postinstall] ERROR: venv creation failed" >&2
@@ -161,10 +165,13 @@ if [ -x "$VENVDIR/bin/pip" ]; then
     echo "[postinstall] installing pymammotion into the venv (this may take 1-3 min)"
     run_as_loxberry "'$VENVDIR/bin/pip' install --quiet --upgrade pip" || true
     # pymammotion imports "packaging" but does not declare it as a dependency.
-    if run_as_loxberry "'$VENVDIR/bin/pip' install --quiet --upgrade 'pymammotion==0.12.0' packaging 'paho-mqtt>=1.6,<3'"; then
+    if run_as_loxberry "'$VENVDIR/bin/pip' install --quiet --upgrade '$HEADLESS_WHEEL' packaging 'paho-mqtt>=1.6,<3'"; then
         echo "[postinstall] pymammotion installed in venv"
+        # pip does not remove dependencies that a previous version needed.
+        run_as_loxberry "'$VENVDIR/bin/python3' -m pip uninstall --quiet -y webrtc-models orjson pillow"
+        run_as_loxberry "'$VENVDIR/bin/python3' -m pip check"
         # Confirm it actually imports — catches Python-version mismatches early.
-        if run_as_loxberry "'$VENVDIR/bin/python3' -c 'from pymammotion.client import MammotionClient; import paho.mqtt.client; print(\"[postinstall] MammotionClient import OK\")'"; then
+        if run_as_loxberry "'$VENVDIR/bin/python3' -c 'from pymammotion.client import MammotionClient; import paho.mqtt.client; import importlib.metadata as m; import importlib.util as u; assert m.version(\"pymammotion\") == \"0.12.0+loxberry.1\"; assert u.find_spec(\"orjson\") is None; assert u.find_spec(\"PIL\") is None; print(\"[postinstall] headless MammotionClient import OK; no orjson/Pillow\")'"; then
             :
         else
             echo "[postinstall] ERROR: MammotionClient import failed" >&2
@@ -173,7 +180,7 @@ if [ -x "$VENVDIR/bin/pip" ]; then
     else
         echo "[postinstall] WARNING: pip install pymammotion failed." >&2
         echo "[postinstall] You can install it manually with:" >&2
-        echo "[postinstall]   su loxberry -c '$VENVDIR/bin/pip install pymammotion packaging paho-mqtt'" >&2
+        echo "[postinstall]   su loxberry -c '$VENVDIR/bin/pip install $HEADLESS_WHEEL packaging paho-mqtt'" >&2
         exit 1
     fi
 else

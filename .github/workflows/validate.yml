@@ -15,6 +15,11 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Verify the bundled headless client is reproducible
+        run: |
+          python scripts/build_pymammotion.py --output /tmp/rebuilt-pymammotion.whl
+          cmp bin/vendor/pymammotion-0.12.0+loxberry.1-py3-none-any.whl /tmp/rebuilt-pymammotion.whl
+
       - name: Install tooling and runtime deps
         run: |
           sudo apt-get update && sudo apt-get install -y mosquitto
@@ -55,10 +60,13 @@ jobs:
       - name: Unit, lifecycle and MQTT integration tests
         env:
           MAMMOTION_MQTT_TEST: "1"
+          MAMMOTION_HEADLESS_TEST: "1"
         run: pytest -q
 
       - name: Runtime dependency advisory scan
-        run: pip-audit -r requirements.txt
+        run: |
+          pip-audit -r requirements.txt
+          pip-audit --disable-pip --no-deps -r third_party/pymammotion/upstream-audit.txt
 
       - name: Build install ZIP
         run: python scripts/build_release.py

@@ -681,9 +681,10 @@ async def amain() -> int:
     except ImportError as e:
         log.error(
             "PyMammotion could not be imported: %s. Repair the plugin venv with: "
-            "%s -m pip install 'pymammotion==0.12.0' packaging 'paho-mqtt>=1.6,<3'",
+            "%s -m pip install '%s' packaging 'paho-mqtt>=1.6,<3'",
             e,
             sys.executable,
+            BASE_DIR / "vendor/pymammotion-0.12.0+loxberry.1-py3-none-any.whl",
         )
         return 0
 

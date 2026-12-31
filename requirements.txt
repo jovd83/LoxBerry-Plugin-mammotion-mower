@@ -1,3 +1,4 @@
-pymammotion==0.12.0
+# Reproducible, source-reviewed headless build; see third_party/pymammotion/README.md.
+./bin/vendor/pymammotion-0.12.0+loxberry.1-py3-none-any.whl
 packaging
 paho-mqtt>=1.6,<3

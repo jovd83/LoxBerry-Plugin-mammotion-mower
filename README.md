@@ -120,8 +120,8 @@ later changes its allowlist (see [PyMammotion #137](https://github.com/mikey0000
      `/opt/loxberry/data/plugins/mammotion-mower/python-standalone/`,
      because LoxBerry's system Python (3.11) is too old.
    - Creates a venv at `/opt/loxberry/data/plugins/mammotion-mower/venv`.
-   - Installs the tested PyMammotion 0.12.0, `packaging` and `paho-mqtt`
-     into it, then verifies that `MammotionClient` imports.
+   - Installs the bundled PyMammotion `0.12.0+loxberry.1` build, `packaging`
+     and `paho-mqtt`, then verifies the client and dependency isolation.
 5. Open *Plugins → Mammotion Mower*, tick **Enabled**, enter your account
    email + password, click **Save and restart daemon**.
 
@@ -132,6 +132,12 @@ Upgrades preserve your account and settings, stop the old daemon and restart
 the new one when enabled. The temporary backup is private and deleted after
 restoration. Uninstalling stops the daemon, including if its pidfile is missing.
 See [CHANGELOG.md](CHANGELOG.md) for contributor credits and behavior changes.
+
+Version 1.1.0 uses a local PyMammotion build with Python's standard JSON backend
+and no Pillow or WebRTC dependency in the plugin runtime. This removes five
+upstream dependency advisories. Cloud and command logic is retained. The build
+source, license, checksums and compatibility limits are documented in
+[third_party/pymammotion/README.md](third_party/pymammotion/README.md).
 
 ## Configuration
 
@@ -290,5 +296,7 @@ at any time.
 
 Apache License 2.0. See [LICENSE](LICENSE).
 
-The separately installed PyMammotion 0.12.0 dependency is GPL-3.0 — see
+The bundled local PyMammotion build and its modifications are GPL-3.0. Original
+notices and source-rebuild instructions are included under
+[third_party/pymammotion](third_party/pymammotion/README.md). Upstream:
 <https://github.com/mikey0000/PyMammotion>.

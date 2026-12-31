@@ -23,7 +23,9 @@ container `mammotion-loxberry-test`, Debian 12. Apache was started directly;
 tests launch their own local Mosquitto instances. No host mounts or privileged
 container access were required.
 
-- 27 tests pass on Python 3.13 with real PyMammotion 0.12.0 and Paho MQTT.
+- 35 tests pass on Python 3.13 with the real PyMammotion
+  `0.12.0+loxberry.1` local build and Paho MQTT. This includes the original
+  27 regressions plus headless JSON and bundled-artifact integrity checks.
 - Real Mosquitto: reject a replayed retained start, dispatch a selected saved
   task, restart the broker, accept pause after reconnect, report expired login
   and redact the password.
@@ -65,17 +67,36 @@ The existing standalone Python 3.13.13 download was exercised successfully.
 manifest. API Contract Sentinel is covered by the audit above and the real
 command-encoder regression test, not a second duplicate check.
 
-The scan returned nine records representing five distinct advisories:
+The initial scan of the stock upstream dependency graph returned nine records
+representing five distinct advisories:
 
 | Package | Resolved version | Advisory IDs | Fixed versions reported |
 |---|---|---|---|
 | orjson | 3.13.0 | PYSEC-2026-4403, PYSEC-2026-4404, PYSEC-2026-4405, PYSEC-2026-4406 | none |
 | Pillow | 13.0.0 | CVE-2026-137940 | none |
 
-These are upstream transitive dependencies. No exploit reproduction was
-performed. They remain unresolved and require a release decision; the scan
-must not be described as clean. The raw report is retained in the local
-`review/advisory.json` outside the repository. Primary registry references:
+The release candidate now removes these packages from the installed plugin
+runtime using the local `0.12.0+loxberry.1` build: standard-library JSON replaces
+orjson, Pillow is an unused optional renderer extra, and the unused WebRTC
+dependency that would pull in orjson is also optional. Neither extra is
+installed. Venvs no longer inherit system packages; postinstall removes stale
+dependencies and verifies absence. The upstream vulnerabilities themselves
+remain unfixed; this is a dependency-removal fix for this plugin.
+
+Current checks: `pip check` succeeds; `pip-audit -r requirements.txt` reports
+no known vulnerabilities in the resolved public dependencies. The scanner
+explicitly skips the local PyMammotion version because it is not on PyPI.
+That gap is covered by source review, the verified/reproducible wheel build,
+normal serialization tests and a separate, dependency-free advisory scan of
+the exact public base version (`pymammotion==0.12.0`), also with no findings.
+No advisory is ignored and the CI audit remains blocking. The new raw scan
+is retained as local `review/headless-advisory.json`.
+
+No exploit reproduction was performed. The original report remains in local
+`review/advisory.json` for comparison. Build details are in
+[third_party/pymammotion/README.md](../third_party/pymammotion/README.md) and
+the remediation assessment is [SECURITY_DEPENDENCIES_1.1.0.md](SECURITY_DEPENDENCIES_1.1.0.md).
+Primary registry references:
 [orjson](https://pypi.org/project/orjson/),
 [Pillow](https://pypi.org/project/pillow/),
 [Pillow advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9).

@@ -17,13 +17,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   selection, offline state, upgrade preservation and uninstall cleanup.
 
 ### Changed
-- Pin PyMammotion to the tested 0.12.0 API and require Python 3.13 or newer.
+- Use a reproducible local PyMammotion `0.12.0+loxberry.1` build based on the
+  tested 0.12.0 API and require Python 3.13 or newer.
   Replace outdated plugin virtual environments during installation.
 - `_last_update_epoch` now records incoming device data rather than each poll.
   Use `_last_poll_epoch` to monitor the daemon itself (#11).
 - Stable and prerelease update descriptors point to the same install ZIP.
 
 ### Fixed
+- Remove all five reported dependency advisories from the plugin runtime:
+  use standard-library JSON instead of orjson, make Pillow rendering and the
+  unused WebRTC package optional, and install neither optional extra. Preserve
+  upstream licenses, source provenance and a reproducible build recipe.
+  Verify the bundled wheel SHA256 and remove old vulnerable dependencies on
+  upgrade. Dependency-advisory CI remains blocking without ignored findings.
 - Use the quoted architecture list `aarch64,x86_64` supported by LoxBerry's
   installer (#3, #4). 32-bit ARM remains unsupported, as documented.
 - Install the missing `packaging` dependency and verify that the actual
