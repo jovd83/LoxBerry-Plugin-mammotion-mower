@@ -35,8 +35,23 @@ def _stub_paho_if_missing():
     sys.modules.update({"paho": paho, "paho.mqtt": mqtt, "paho.mqtt.client": client})
 
 
+def _stub_priority_if_missing():
+    """Same for the one thing the command helpers need from PyMammotion."""
+    try:
+        import pymammotion.messaging.command_queue  # noqa: F401
+        return
+    except ModuleNotFoundError:
+        pass
+    queue = types.ModuleType("pymammotion.messaging.command_queue")
+    queue.Priority = types.SimpleNamespace(USER=types.SimpleNamespace(is_direct=True))
+    sys.modules.update({"pymammotion": types.ModuleType("pymammotion"),
+                        "pymammotion.messaging": types.ModuleType("pymammotion.messaging"),
+                        "pymammotion.messaging.command_queue": queue})
+
+
 def _load_daemon():
     _stub_paho_if_missing()
+    _stub_priority_if_missing()
     tmp = Path(tempfile.mkdtemp(prefix="mammotion-test-"))
     for var in ("LBPCONFIGDIR", "LBPLOGDIR", "LBPDATADIR"):
         os.environ[var] = str(tmp / var.lower())
@@ -134,7 +149,8 @@ class _FakeClient:
     def __init__(self):
         self.calls = []
 
-    async def send_command_with_args(self, name, key, /, **kwargs):
+    async def send_command_with_args(self, name, key, /, *, priority, **kwargs):
+        assert priority.is_direct
         self.calls.append(("send_command_with_args", name, key, kwargs))
 
     async def start_map_sync(self, device_name):
@@ -306,7 +322,8 @@ class _Client:
         self.syncs += 1
         self.device.map.plan.update(_plans(*self.after_sync))
 
-    async def send_command_with_args(self, _name, key, **kwargs):
+    async def send_command_with_args(self, _name, key, /, *, priority, **kwargs):
+        assert priority.is_direct
         self.sent.append((key, kwargs))
 
 

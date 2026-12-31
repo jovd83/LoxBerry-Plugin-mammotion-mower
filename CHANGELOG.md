@@ -49,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   retained commands (#10).
 - Read mower availability from the cloud handle and withhold unreported
   default zero values (#11).
+- Send commands to the mower at once. They waited until a running map or task
+  sync was over, and got lost without a message after two minutes.
 
 ### Thanks
 - @jurajs5 for requesting zone selection (#1).

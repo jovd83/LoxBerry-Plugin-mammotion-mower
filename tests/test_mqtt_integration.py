@@ -74,7 +74,8 @@ def test_real_broker_reconnect_retained_commands_tasks_and_auth(monkeypatch, tmp
         async def start_plan_sync(self, _name):
             pass
 
-        async def send_command_with_args(self, name, key, **kwargs):
+        async def send_command_with_args(self, name, key, *, priority, **kwargs):
+            assert priority.is_direct
             calls.append((name, key, kwargs))
 
         async def stop(self):

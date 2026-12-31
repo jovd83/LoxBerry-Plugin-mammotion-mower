@@ -564,6 +564,18 @@ def _saved_tasks(client_pm: Any, device_name: str) -> dict[str, Any]:
     return _coalesce(handle, "snapshot", "raw", "map", "plan") or {}
 
 
+async def send_direct(client_pm: Any, device_name: str, key: str, **kwargs: Any) -> None:
+    """Send a command of the user to the mower at once.
+
+    With the default priority the command waits in the queue of PyMammotion
+    until a running map or task sync is over, and is dropped without a message
+    after two minutes. "pause" must neither wait nor get lost.
+    """
+    from pymammotion.messaging.command_queue import Priority
+
+    await client_pm.send_command_with_args(device_name, key, priority=Priority.USER, **kwargs)
+
+
 async def sync_tasks(client_pm: Any, device_name: str) -> None:
     """Ask the mower for its saved tasks. They arrive later, in the background."""
     try:
@@ -622,7 +634,7 @@ async def start_saved_task(client_pm: Any, device_name: str, wanted: str) -> Non
             log.error("%s has no saved task %r. Known tasks: %s", device_name, wanted, known or "none")
             return
         log.info("Starting saved task %r on %s", wanted, device_name)
-        await client_pm.send_command_with_args(device_name, "single_schedule", plan_id=plan_id)
+        await send_direct(client_pm, device_name, "single_schedule", plan_id=plan_id)
     except Exception as e:  # noqa: BLE001
         log.error("Command start_saved_task %r failed for %s: %s", wanted, device_name, e)
 
@@ -654,7 +666,7 @@ async def handle_command(
         if pm_cmd in CLIENT_METHODS:
             await getattr(client_pm, pm_cmd)(device_name, **kwargs)
         else:
-            await client_pm.send_command_with_args(device_name, pm_cmd, **kwargs)
+            await send_direct(client_pm, device_name, pm_cmd, **kwargs)
     except Exception as e:  # noqa: BLE001
         log.error("Command %s failed for %s: %s", command_name, device_name, e)
 
