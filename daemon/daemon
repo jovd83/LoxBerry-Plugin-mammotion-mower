@@ -62,7 +62,12 @@ mkdir -p "$LOGDIR"
 chown "$DAEMON_USER:$DAEMON_USER" "$LOGDIR" 2>/dev/null || true
 
 is_running() {
-    [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+    # After a power failure the pidfile may be left over (the log folder is only
+    # in RAM on a Raspberry Pi), and its PID may belong to any other program now.
+    local pid
+    pid="$(cat "$PIDFILE" 2>/dev/null)" || return 1
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null \
+        && tr '\0' '\n' 2>/dev/null <"/proc/$pid/cmdline" | grep -q -- "/bin/plugins/$PLUGINNAME/$BASENAME\.py$"
 }
 
 start_daemon() {
@@ -121,7 +126,7 @@ stop_daemon() {
         return 0
     fi
     PID="$(cat "$PIDFILE" 2>/dev/null || true)"
-    if [ -n "${PID:-}" ] && kill -0 "$PID" 2>/dev/null; then
+    if is_running; then
         echo "Stopping $BASENAME daemon (PID $PID)..."
         kill "$PID" 2>/dev/null || true
         for _ in 1 2 3 4 5 6 7 8 9 10; do

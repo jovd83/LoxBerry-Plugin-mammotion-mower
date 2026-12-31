@@ -53,3 +53,59 @@ def test_uninstall_stops_only_this_instance_even_without_pidfile(tmp_path):
             if process.poll() is None:
                 process.terminate()
             process.wait(timeout=5)
+
+
+@pytest.fixture
+def installed(tmp_path):
+    """The wrapper installed like LoxBerry does it, with a small daemon that only waits."""
+    script = tmp_path / "bin/plugins/mammotion-mower/mammotion-mower.py"
+    wrapper = tmp_path / "system/daemons/plugins/mammotion-mower"
+    pidfile = tmp_path / "log/plugins/mammotion-mower/mammotion-mower.pid"
+    for path in (script, wrapper, pidfile):
+        path.parent.mkdir(parents=True)
+    script.write_text("import time\ntime.sleep(60)\n")
+    # Start the daemon as the current user, there is no user loxberry here
+    user = subprocess.run(["id", "-un"], check=True, capture_output=True, text=True).stdout.strip()
+    source = (ROOT / "daemon/daemon").read_text()
+    assert 'DAEMON_USER="loxberry"' in source
+    wrapper.write_text(source.replace('DAEMON_USER="loxberry"', f'DAEMON_USER="{user}"'))
+
+    def run(action):
+        return subprocess.run(["bash", str(wrapper), action], env={"PATH": "/usr/bin:/bin", "LBHOMEDIR": str(tmp_path)},
+                              capture_output=True, text=True, timeout=20)
+
+    yield run, pidfile
+    run("stop")
+
+
+def test_wrapper_starts_and_stops_the_daemon(installed):
+    run, pidfile = installed
+    assert run("start").returncode == 0
+    pid = pidfile.read_text()
+    assert run("status").returncode == 0
+    assert "already running" in run("start").stdout
+    assert pidfile.read_text() == pid
+    assert run("stop").returncode == 0
+    assert not Path("/proc", pid.strip()).exists()
+    assert run("status").returncode == 1
+
+
+def test_left_over_pidfile_of_another_program(installed):
+    """After a power failure the PID in the pidfile can belong to any program."""
+    run, pidfile = installed
+    other = subprocess.Popen(["sleep", "60"])
+    try:
+        pidfile.write_text(f"{other.pid}\n")
+        assert run("status").returncode == 1
+        started = run("start")
+        assert started.returncode == 0
+        assert "already running" not in started.stdout
+        assert int(pidfile.read_text()) != other.pid
+        assert run("stop").returncode == 0
+        pidfile.write_text(f"{other.pid}\n")
+        run("stop")
+        assert other.poll() is None, "stopped another program"
+        assert not pidfile.exists()
+    finally:
+        other.kill()
+        other.wait()

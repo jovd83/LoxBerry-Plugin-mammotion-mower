@@ -142,7 +142,14 @@ sub _last_failure_line {
 if (-f $pidfile) {
     my $pid = do { local (@ARGV, $/) = $pidfile; <> };
     chomp $pid if defined $pid;
-    if ($pid && kill(0, $pid)) {
+    # The PID of a left over pidfile may belong to another program by now.
+    my $cmdline = "";
+    if ($pid && $pid =~ /^\d+$/ && open(my $fh, "<", "/proc/$pid/cmdline")) {
+        local $/;
+        $cmdline = <$fh> // "";
+        close $fh;
+    }
+    if ($cmdline =~ m{/bin/plugins/\Q$lbpplugindir\E/mammotion-mower\.py\0} && kill(0, $pid)) {
         $daemon_state   = "running (PID $pid)";
         $daemon_running = 1;
     } else {
