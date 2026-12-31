@@ -58,7 +58,8 @@ transformation source is `scripts/build_pymammotion.py` plus `stdlib_json.py`
 in this directory; both are included in the plugin ZIP. The original source
 archive and the build recipe identify the corresponding upstream source.
 
-CI rebuilds the wheel and compares bytes with the checked-in artifact.
+CI rebuilds the wheel and compares every file in it with the checked-in
+artifact (`python scripts/build_pymammotion.py --check`).
 Installation checks the resulting wheel's SHA256, uses an isolated venv,
 removes obsolete packages from earlier installations, and confirms that the
 client imports without orjson or Pillow present.

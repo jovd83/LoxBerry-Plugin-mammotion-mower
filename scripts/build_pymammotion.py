@@ -112,10 +112,17 @@ def build(upstream: bytes, helper: bytes) -> bytes:
     return result.getvalue()
 
 
+def contents(wheel: bytes) -> dict[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(wheel)) as archive:
+        return {info.filename: archive.read(info) for info in archive.infolist()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path, help="Use a downloaded wheel; SHA256 is still checked")
     parser.add_argument("--output", type=Path, default=ROOT / "bin/vendor" / FILENAME)
+    parser.add_argument("--check", action="store_true",
+                        help="Write nothing, compare the files in the existing wheel with a new build")
     args = parser.parse_args()
     if args.upstream:
         upstream = args.upstream.read_bytes()
@@ -124,6 +131,15 @@ def main():
             upstream = response.read()
     helper = (ROOT / "third_party/pymammotion/stdlib_json.py").read_bytes()
     wheel = build(upstream, helper)
+    if args.check:
+        # Not byte for byte: the compressed size depends on the zlib of the
+        # Python build, and the ZIP header on the operating system.
+        old, new = contents(args.output.read_bytes()), contents(wheel)
+        different = sorted(name for name in old.keys() | new.keys() if old.get(name) != new.get(name))
+        if different:
+            raise SystemExit(f"{args.output} differs from a new build: {', '.join(different)}")
+        print(f"{args.output}: all {len(new)} files are identical to a new build")
+        return
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(wheel)
     print(f"{args.output}: sha256={hashlib.sha256(wheel).hexdigest()}")

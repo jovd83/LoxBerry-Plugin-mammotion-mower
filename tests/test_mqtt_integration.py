@@ -16,10 +16,10 @@ pytestmark = pytest.mark.skipif(os.environ.get("MAMMOTION_MQTT_TEST") != "1",
 
 
 @contextmanager
-def broker(tmp_path, port):
-    config = tmp_path / "mosquitto.conf"
-    config.write_text(f"listener {port} 127.0.0.1\nallow_anonymous true\npersistence false\n")
-    process = subprocess.Popen([shutil.which("mosquitto"), "-c", str(config)],
+def broker(port):
+    # Without a config file Mosquitto only listens on localhost and needs no
+    # login. AppArmor on Ubuntu does not let it read one from the temp folder.
+    process = subprocess.Popen([shutil.which("mosquitto"), "-p", str(port)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         deadline = time.monotonic() + 5
@@ -39,7 +39,7 @@ def broker(tmp_path, port):
         process.wait(timeout=5)
 
 
-def test_real_broker_reconnect_retained_commands_tasks_and_auth(monkeypatch, tmp_path):
+def test_real_broker_reconnect_retained_commands_tasks_and_auth(monkeypatch):
     mqtt = pytest.importorskip("paho.mqtt.client")
     pm_module = pytest.importorskip("pymammotion.client")
     from pymammotion.proto import MctlNav
@@ -100,7 +100,7 @@ def test_real_broker_reconnect_retained_commands_tasks_and_auth(monkeypatch, tmp
             await asyncio.sleep(0.05)
 
     async def exercise():
-        with broker(tmp_path, port) as original_broker:
+        with broker(port) as original_broker:
             observer.connect("127.0.0.1", port)
             observer.loop_start()
             await until(lambda: observer.is_connected())
@@ -120,7 +120,7 @@ def test_real_broker_reconnect_retained_commands_tasks_and_auth(monkeypatch, tmp
                 original_broker.terminate()
                 original_broker.wait(timeout=5)
                 await until(lambda: not observer.is_connected())
-                with broker(tmp_path, port):
+                with broker(port):
                     observed.clear()
                     await until(lambda: observer.is_connected() and observed.get("mammotion/_status") == "online")
                     await asyncio.sleep(0.3)

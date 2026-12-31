@@ -16,9 +16,7 @@ jobs:
           python-version: "3.13"
 
       - name: Verify the bundled headless client is reproducible
-        run: |
-          python scripts/build_pymammotion.py --output /tmp/rebuilt-pymammotion.whl
-          cmp bin/vendor/pymammotion-0.12.0+loxberry.1-py3-none-any.whl /tmp/rebuilt-pymammotion.whl
+        run: python scripts/build_pymammotion.py --check
 
       - name: Install tooling and runtime deps
         run: |
