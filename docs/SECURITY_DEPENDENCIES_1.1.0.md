@@ -51,9 +51,12 @@ the client imports with the vulnerable backends absent. It does not patch
 installed third-party files in place or fake package metadata to keep unsafe
 code hidden from the scanner.
 
-35 tests pass, including the original command/lifecycle/MQTT suite, Unicode and
+36 tests pass, including the original command/lifecycle/MQTT suite, Unicode and
 alias JSON round trips, integer map keys, partial property messages, imports
-of all migrated model modules, wheel metadata/provenance and every RECORD hash.
+of all migrated model modules, wheel metadata/provenance, every RECORD hash and
+portable archive metadata. The wheel uses stored members to avoid zlib-version
+differences and explicitly declares POSIX metadata. Windows Python 3.14 and
+Docker Python 3.13 produce identical wheel bytes.
 No vulnerable native backend is present during the headless test run.
 
 ## Advisory coverage and results
@@ -76,7 +79,10 @@ test and JSON compatibility tests. There is no separate duplicate cloud scan.
 ## Audit ledger and limits
 
 Tools: Python 3.13, pytest 9.2.0, Ruff 0.17.8, pip-audit 2.10.1. The complete
-35-test Docker run took 9.44 seconds; advisory queries depend on network timing.
+initial 35-test Docker run took 9.44 seconds. The subsequent portable-archive
+correction adds one regression test without changing any of the 209 wheel
+member contents; existing advisory results therefore remain applicable.
+Advisory queries depend on network timing.
 Raw reports are in the local review directory outside the tracked repository:
 `advisory.json` (baseline), `headless-advisory.json` (remediated graph). No broad
 scanner was added: this review used the skill's narrow manual triage path and

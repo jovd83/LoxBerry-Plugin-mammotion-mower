@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   upstream licenses, source provenance and a reproducible build recipe.
   Verify the bundled wheel SHA256 and remove old vulnerable dependencies on
   upgrade. Dependency-advisory CI remains blocking without ignored findings.
+- Make the bundled wheel reproducible across Windows and Linux Python
+  runtimes: use stored members, fixed POSIX metadata and normalized source
+  line endings. Archive compression no longer depends on the host's zlib.
 - Use the quoted architecture list `aarch64,x86_64` supported by LoxBerry's
   installer (#3, #4). 32-bit ARM remains unsupported, as documented.
 - Install the missing `packaging` dependency and verify that the actual

@@ -21,6 +21,7 @@ with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
         path = root / name
         relative = path.relative_to(root).as_posix()
         info = zipfile.ZipInfo(f"{folder}/{relative}")
+        info.create_system = 3
         info.compress_type = zipfile.ZIP_DEFLATED
         executable = path.suffix in (".sh", ".cgi") or relative in ("daemon/daemon", "uninstall/uninstall")
         info.external_attr = (0o100755 if executable else 0o100644) << 16

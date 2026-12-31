@@ -103,10 +103,13 @@ def build(upstream: bytes, helper: bytes) -> bytes:
     writer.writerow((f"{DIST}/RECORD", "", ""))
     files[f"{DIST}/RECORD"] = records.getvalue().encode()
     result = io.BytesIO()
-    with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as target:
+    # Deflate output varies with the host's zlib version. The outer install
+    # ZIP supplies compression; stored wheel members make the wheel portable.
+    with zipfile.ZipFile(result, "w", zipfile.ZIP_STORED) as target:
         for name, data in sorted(files.items()):
             info = zipfile.ZipInfo(name)
-            info.compress_type = zipfile.ZIP_DEFLATED
+            info.compress_type = zipfile.ZIP_STORED
+            info.create_system = 3
             info.external_attr = 0o100644 << 16
             target.writestr(info, data)
     return result.getvalue()
@@ -122,7 +125,7 @@ def main():
     else:
         with urllib.request.urlopen(UPSTREAM_URL, timeout=120) as response:
             upstream = response.read()
-    helper = (ROOT / "third_party/pymammotion/stdlib_json.py").read_bytes()
+    helper = (ROOT / "third_party/pymammotion/stdlib_json.py").read_text(encoding="utf-8").encode("utf-8")
     wheel = build(upstream, helper)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(wheel)

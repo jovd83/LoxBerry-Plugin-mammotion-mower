@@ -23,9 +23,12 @@ container `mammotion-loxberry-test`, Debian 12. Apache was started directly;
 tests launch their own local Mosquitto instances. No host mounts or privileged
 container access were required.
 
-- 35 tests pass on Python 3.13 with the real PyMammotion
+- 36 tests pass on Python 3.13 with the real PyMammotion
   `0.12.0+loxberry.1` local build and Paho MQTT. This includes the original
-  27 regressions plus headless JSON and bundled-artifact integrity checks.
+  27 regressions plus headless JSON, bundled-artifact integrity and portable
+  archive checks. Stored wheel members, fixed POSIX metadata and LF-normalized
+  helper source avoid differences between Windows/Python 3.14 and Linux/Python
+  3.13 builds. All 209 wheel member contents were unchanged by this correction.
 - Real Mosquitto: reject a replayed retained start, dispatch a selected saved
   task, restart the broker, accept pause after reconnect, report expired login
   and redact the password.

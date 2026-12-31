@@ -38,7 +38,7 @@ DATADIR="$LBHOMEDIR/data/plugins/$PLUGINDIR"
 VENVDIR="$DATADIR/venv"
 STANDALONE_DIR="$DATADIR/python-standalone"
 HEADLESS_WHEEL="$LBHOMEDIR/bin/plugins/$PLUGINDIR/vendor/pymammotion-0.12.0+loxberry.1-py3-none-any.whl"
-HEADLESS_SHA256="fe14cb0fedb67bcc62a7d0c36111a4d6ec51401c3058eea3dbefb00917960ac5"
+HEADLESS_SHA256="b32eeaf24542219929c36aea4d8be9d2ece0470dc1a31ee04ddb63dfc166bf39"
 if ! printf '%s  %s\n' "$HEADLESS_SHA256" "$HEADLESS_WHEEL" | sha256sum --check --status; then
     echo "[postinstall] ERROR: bundled headless client is missing or its SHA256 differs" >&2
     exit 1

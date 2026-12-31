@@ -41,3 +41,10 @@ def test_bundle_has_complete_record_provenance_and_optional_backends():
 def test_postinstall_expected_digest_matches_bundle():
     sha256 = hashlib.sha256(WHEEL.read_bytes()).hexdigest()
     assert f'HEADLESS_SHA256="{sha256}"' in (ROOT / "postinstall.sh").read_text()
+
+
+def test_wheel_archive_is_independent_of_host_and_zlib():
+    with zipfile.ZipFile(WHEEL) as archive:
+        assert all(info.compress_type == zipfile.ZIP_STORED for info in archive.infolist())
+        assert all(info.create_system == 3 for info in archive.infolist())
+        assert all(info.date_time == (1980, 1, 1, 0, 0, 0) for info in archive.infolist())

@@ -47,8 +47,12 @@ python scripts/build_pymammotion.py
 The builder downloads only the exact official wheel URL and checks its SHA256
 before applying the narrowly defined source/metadata changes. It fails if the
 expected source shape differs, preserves upstream licenses/notices, adds dated
-modification notices, recalculates wheel RECORD hashes and uses deterministic
-ZIP timestamps. It uses Python's standard library only. An already downloaded
+modification notices, recalculates wheel RECORD hashes and uses fixed ZIP
+timestamps, stored members and POSIX metadata. Stored wheel members avoid
+zlib-version differences; the outer install ZIP supplies compression. Helper
+source line endings are normalized to LF. Cross-runtime builds were compared
+on Windows Python 3.14 and Docker Python 3.13. The builder uses Python's standard
+library only. An already downloaded
 input can be supplied with `--upstream /path/to/official.whl` and is still
 checked against the same SHA256.
 
