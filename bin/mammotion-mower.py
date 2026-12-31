@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import itertools
 import json
 import logging
 import math
@@ -678,6 +679,7 @@ async def amain() -> int:
 
     try:
         from pymammotion.client import MammotionClient
+        from pymammotion.transport.base import is_transient_network_error
     except ImportError as e:
         log.error(
             "PyMammotion could not be imported: %s. Repair the plugin venv with: "
@@ -751,13 +753,16 @@ async def amain() -> int:
         except (NotImplementedError, RuntimeError):
             signal.signal(sig, _signal_stop)
 
-    # ----- login + device discovery, with bounded retries -----
+    # ----- login + device discovery -----
     # Auth errors do NOT retry — repeated wrong-password attempts will
     # escalate Mammotion's anti-bruteforce lockout and lock out the account.
-    # Network/server errors retry with bounded exponential backoff.
+    # Other answers of the server retry with bounded exponential backoff.
+    # Without a network there is no such limit: after a power failure LoxBerry
+    # is often up long before the router, and nothing else restarts the daemon.
     delay = 5.0
+    refused = 0
     login_ok = False
-    for attempt in range(1, 7):
+    for attempt in itertools.count(1):
         try:
             log.info("Logging in to Mammotion cloud as %s (attempt %d)", cfg["account_email"], attempt)
             await pm.login_and_initiate_cloud(cfg["account_email"], cfg["account_password"])
@@ -778,9 +783,13 @@ async def amain() -> int:
                 mqtt_client.disconnect()
                 return 0  # soft-exit so wrapper sees a clean stop, not a crash loop
             log.error("Cloud login failed (transient): %s", msg)
-            if attempt == 6 or stop_event.is_set():
+            if not is_transient_network_error(e):
+                refused += 1
+            give_up = refused == 6 or stop_event.is_set()
+            if give_up or attempt >= 6:
                 mqtt_client.publish(f"{prefix}/_status", "error", retain=True)
                 mqtt_client.publish(f"{prefix}/_last_error", msg[:240], retain=True)
+            if give_up:
                 mqtt_client.loop_stop()
                 mqtt_client.disconnect()
                 return 0  # soft-exit on exhausted transient retries — pidfile cleaned by atexit
