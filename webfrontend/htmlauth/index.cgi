@@ -24,7 +24,7 @@ use LoxBerry::System;
 use LoxBerry::Web;
 
 my $cgi      = CGI->new;
-my $version  = "1.0.2";
+my $version  = "1.1.0";
 my $cfgfile  = "$lbpconfigdir/default.json";
 my $cfgobj   = LoxBerry::JSON->new();
 my $cfg      = -f $cfgfile ? $cfgobj->open(filename => $cfgfile) : {};
@@ -199,7 +199,17 @@ sub _last_failure_line {
 if (-f $pidfile) {
     my $pid = do { local (@ARGV, $/) = $pidfile; <> };
     chomp $pid if defined $pid;
-    if ($pid && kill(0, $pid)) {
+    my $cmdline = "";
+    if (defined $pid && $pid =~ /^[1-9][0-9]*$/ && open(my $fh, "<", "/proc/$pid/cmdline")) {
+        local $/;
+        $cmdline = <$fh> // "";
+        close $fh;
+    }
+    my @argv = split /\0/, $cmdline;
+    my $is_plugin = @argv >= 2
+        && $argv[0] =~ m{(?:^|/)python(?:[0-9]+(?:\.[0-9]+)*)?$}
+        && $argv[1] eq "$lbpbindir/mammotion-mower.py";
+    if ($is_plugin && kill(0, $pid)) {
         $daemon_running = 1;
     } else {
         $daemon_fault = _last_failure_line($logfile);
@@ -426,11 +436,11 @@ sub mower {
     my ($seg, $v) = @_;
     my $n = sub { my $x = $v->{ $_[0] }; defined $x && $x =~ /^-?\d+(\.\d+)?$/ ? $x + 0 : 0 };
     my $mode = $n->("activity_mode");
-    # A mower that is switched off is "online" for the cloud, but all values are 0
+    # No report yet: the daemon sends only "online", before 1.1.0 it sent zeros
     my $silent = !grep { $n->($_) } qw(activity_mode battery_percent charge_state maintenance_work_time_s gps_stars);
 
     my ($key, $place, @commands) = $silent ? ("NODATA", "off") : @{ $MODE{$mode} || ["OTHER", "lawn"] };
-    ($key, $place, @commands) = ("OFFLINE", "off") if !$silent && defined $v->{online} && !$n->("online");
+    ($key, $place, @commands) = ("OFFLINE", "off") if defined $v->{online} && !$n->("online");
     ($key, $place, @commands) = ("DOCKED", "dock", "start_task") if $key eq "READY" && $n->("charge_state");
     @commands = () unless $commands_on && $daemon_running;
 
@@ -514,7 +524,7 @@ if ($view eq "status") {
             : $status eq "auth_failed" ? "AUTH" : !$daemon_running ? "STOPPED" : $status eq "error" ? "ERROR" : "";
     $daemon_fault ||= $values->{_last_error} // "" if $why =~ /^(AUTH|ERROR)$/;
     # An RTK base station is part of the account as well, but does not mow
-    @mowers = map { mower($_, $seen{$_}) } grep { !/^rtk/ && defined $seen{$_}{activity_mode} } sort keys %seen;
+    @mowers = map { mower($_, $seen{$_}) } grep { !/^rtk/ && (defined $seen{$_}{activity_mode} || defined $seen{$_}{online}) } sort keys %seen;
     if (!$why && !@mowers) {
         $why = defined $values->{_device_count} && $values->{_device_count} eq "0" ? "NODEVICE" : "STARTING";
     }

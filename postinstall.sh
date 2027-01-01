@@ -8,20 +8,26 @@
 #      is the version shipped by LoxBerry 3.x (Debian Bookworm). When the
 #      system python is too old, download a relocatable Python 3.13 from
 #      Astral's python-build-standalone — a ~30 MB tarball, no system deps.
-#   3. Create a venv with that interpreter and pip-install pymammotion +
-#      paho-mqtt into it. The daemon's wrapper picks up the venv python
-#      automatically.
+#   3. Create a venv with that interpreter and pip-install pymammotion,
+#      packaging and paho-mqtt into it. The daemon's wrapper picks up the
+#      venv python automatically.
 
-set -u
+set -eu
 
 BASENAME="mammotion-mower"
-LBHOMEDIR="${LBHOMEDIR:-/opt/loxberry}"
+LBHOMEDIR="${5:-${LBHOMEDIR:-}}"
+if [ -z "$LBHOMEDIR" ]; then
+    echo "[postinstall] ERROR: LBHOMEDIR is not set" >&2
+    exit 1
+fi
 
 # LoxBerry installs the bin file before running postinstall. Use it to find
 # the actual plugin folder name, which may carry a suffix (_ac3, _b7f, …)
 # when more than one instance of this plugin was ever installed.
 _found_bin=$(find "$LBHOMEDIR/bin/plugins" -name "${BASENAME}.py" -maxdepth 2 2>/dev/null | head -1)
-if [ -n "$_found_bin" ]; then
+if [ -n "${3:-}" ]; then
+    PLUGINDIR="$3"
+elif [ -n "$_found_bin" ]; then
     PLUGINDIR="$(basename "$(dirname "$_found_bin")")"
 else
     PLUGINDIR="$BASENAME"
@@ -31,6 +37,12 @@ HTMLAUTHDIR="$LBHOMEDIR/webfrontend/htmlauth/plugins/$PLUGINDIR"
 DATADIR="$LBHOMEDIR/data/plugins/$PLUGINDIR"
 VENVDIR="$DATADIR/venv"
 STANDALONE_DIR="$DATADIR/python-standalone"
+HEADLESS_WHEEL="$LBHOMEDIR/bin/plugins/$PLUGINDIR/vendor/pymammotion-0.12.0+loxberry.1-py3-none-any.whl"
+HEADLESS_SHA256="b32eeaf24542219929c36aea4d8be9d2ece0470dc1a31ee04ddb63dfc166bf39"
+if ! printf '%s  %s\n' "$HEADLESS_SHA256" "$HEADLESS_WHEEL" | sha256sum --check --status; then
+    echo "[postinstall] ERROR: bundled headless client is missing or its SHA256 differs" >&2
+    exit 1
+fi
 
 # python-build-standalone release pin — bump as needed.
 PBS_TAG="20260510"
@@ -71,13 +83,13 @@ if [ -x "$SYSTEM_PYTHON" ]; then
     SYS_MAJOR="${SYS_VER%.*}"
     SYS_MINOR="${SYS_VER#*.}"
     echo "[postinstall] system python: $SYSTEM_PYTHON ($SYS_VER)"
-    if [ "$SYS_MAJOR" = "3" ] && [ "$SYS_MINOR" -ge 12 ]; then
+    if [ "$SYS_MAJOR" = "3" ] && [ "$SYS_MINOR" -ge 13 ]; then
         PYTHON_BIN="$SYSTEM_PYTHON"
     fi
 fi
 
 if [ -z "$PYTHON_BIN" ]; then
-    echo "[postinstall] system python is too old for pymammotion (needs 3.12+)"
+    echo "[postinstall] system python is too old for pymammotion (needs 3.13+)"
 
     # Pick the right arch for python-build-standalone.
     ARCH="$(uname -m)"
@@ -87,11 +99,11 @@ if [ -z "$PYTHON_BIN" ]; then
         armv7l|armhf)
             echo "[postinstall] ERROR: 32-bit ARM (armv7l) is not supported by python-build-standalone." >&2
             echo "[postinstall] Please run this plugin on a 64-bit LoxBerry (RPi 4/5 with arm64 OS, or x86_64)." >&2
-            exit 0
+            exit 1
             ;;
         *)
             echo "[postinstall] ERROR: unsupported architecture: $ARCH" >&2
-            exit 0
+            exit 1
             ;;
     esac
 
@@ -105,7 +117,7 @@ if [ -z "$PYTHON_BIN" ]; then
         chown -R loxberry:loxberry "$STANDALONE_DIR" 2>&1 || true
         if ! run_as_loxberry "curl -fsSL --retry 3 --max-time 600 -o '$STANDALONE_DIR/python.tar.gz' '$PBS_URL'"; then
             echo "[postinstall] ERROR: download failed — check internet access" >&2
-            exit 0
+            exit 1
         fi
         echo "[postinstall] extracting tarball"
         run_as_loxberry "tar xzf '$STANDALONE_DIR/python.tar.gz' -C '$STANDALONE_DIR'"
@@ -117,11 +129,20 @@ if [ -z "$PYTHON_BIN" ]; then
         echo "[postinstall] using standalone python: $PYTHON_BIN ($("$PYTHON_BIN" --version 2>&1))"
     else
         echo "[postinstall] ERROR: standalone python not executable after extract" >&2
-        exit 0
+        exit 1
     fi
 fi
 
 # --------------------------------------------------------------- venv ---
+# A previous release may have created its venv with Python 3.11 or 3.12.
+if [ -x "$VENVDIR/bin/python3" ] && ! "$VENVDIR/bin/python3" -c 'import sys; sys.exit(sys.version_info < (3, 13))'; then
+    echo "[postinstall] replacing venv with an unsupported Python version"
+    rm -rf "$VENVDIR"
+fi
+if [ -f "$VENVDIR/pyvenv.cfg" ] && grep -q '^include-system-site-packages = true' "$VENVDIR/pyvenv.cfg"; then
+    echo "[postinstall] replacing venv that inherits system packages"
+    rm -rf "$VENVDIR"
+fi
 # Drop any stale incomplete venv from a previous failed install.
 if [ -d "$VENVDIR" ] && [ ! -x "$VENVDIR/bin/python3" ]; then
     echo "[postinstall] removing stale incomplete venv at $VENVDIR"
@@ -130,18 +151,12 @@ fi
 
 if [ ! -x "$VENVDIR/bin/python3" ]; then
     echo "[postinstall] creating venv at $VENVDIR (interpreter: $PYTHON_BIN)"
-    # Standalone python ships its own pip, so --without-pip + ensurepip isn't
-    # needed. The system python may need --system-site-packages for paho.
-    if [[ "$PYTHON_BIN" == "$STANDALONE_DIR/"* ]]; then
-        VENV_FLAGS=""
-    else
-        VENV_FLAGS="--system-site-packages"
-    fi
-    if run_as_loxberry "'$PYTHON_BIN' -m venv $VENV_FLAGS '$VENVDIR' 2>&1"; then
+    # Keep system orjson/Pillow packages outside this plugin's environment.
+    if run_as_loxberry "'$PYTHON_BIN' -m venv '$VENVDIR' 2>&1"; then
         echo "[postinstall] venv created"
     else
         echo "[postinstall] ERROR: venv creation failed" >&2
-        exit 0
+        exit 1
     fi
 fi
 
@@ -149,21 +164,28 @@ fi
 if [ -x "$VENVDIR/bin/pip" ]; then
     echo "[postinstall] installing pymammotion into the venv (this may take 1-3 min)"
     run_as_loxberry "'$VENVDIR/bin/pip' install --quiet --upgrade pip" || true
-    if run_as_loxberry "'$VENVDIR/bin/pip' install --quiet --upgrade pymammotion paho-mqtt"; then
+    # pymammotion imports "packaging" but does not declare it as a dependency.
+    if run_as_loxberry "'$VENVDIR/bin/pip' install --quiet --upgrade '$HEADLESS_WHEEL' packaging 'paho-mqtt>=1.6,<3'"; then
         echo "[postinstall] pymammotion installed in venv"
+        # pip does not remove dependencies that a previous version needed.
+        run_as_loxberry "'$VENVDIR/bin/python3' -m pip uninstall --quiet -y webrtc-models orjson pillow"
+        run_as_loxberry "'$VENVDIR/bin/python3' -m pip check"
         # Confirm it actually imports — catches Python-version mismatches early.
-        if run_as_loxberry "'$VENVDIR/bin/python3' -c 'import pymammotion; print(\"[postinstall] pymammotion import OK\")'"; then
+        if run_as_loxberry "'$VENVDIR/bin/python3' -c 'from pymammotion.client import MammotionClient; import paho.mqtt.client; import importlib.metadata as m; import importlib.util as u; assert m.version(\"pymammotion\") == \"0.12.0+loxberry.1\"; assert u.find_spec(\"orjson\") is None; assert u.find_spec(\"PIL\") is None; print(\"[postinstall] headless MammotionClient import OK; no orjson/Pillow\")'"; then
             :
         else
-            echo "[postinstall] WARNING: pymammotion installed but import failed" >&2
+            echo "[postinstall] ERROR: MammotionClient import failed" >&2
+            exit 1
         fi
     else
         echo "[postinstall] WARNING: pip install pymammotion failed." >&2
         echo "[postinstall] You can install it manually with:" >&2
-        echo "[postinstall]   su loxberry -c '$VENVDIR/bin/pip install pymammotion paho-mqtt'" >&2
+        echo "[postinstall]   su loxberry -c '$VENVDIR/bin/pip install $HEADLESS_WHEEL packaging paho-mqtt'" >&2
+        exit 1
     fi
 else
     echo "[postinstall] ERROR: venv pip not available — abort" >&2
+    exit 1
 fi
 
 echo "[postinstall] done"

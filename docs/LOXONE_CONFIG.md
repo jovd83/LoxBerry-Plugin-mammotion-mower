@@ -91,11 +91,16 @@ command in its UI.
 | Loxone button | MQTT topic | Payload |
 |---|---|---|
 | Start mowing | `mammotion/<device>/set/start_task` | `1` |
+| Mow a saved task (zones) | `mammotion/<device>/set/start_saved_task` | name of the task, e.g. `Front lawn` |
 | Pause | `mammotion/<device>/set/pause` | `1` |
 | Resume | `mammotion/<device>/set/resume` | `1` |
 | Cancel | `mammotion/<device>/set/cancel` | `1` |
 | Return to dock | `mammotion/<device>/set/return_to_dock` | `1` |
 | Sync maps | `mammotion/<device>/set/sync_maps` | `1` |
+
+Nudges (`move_forward`, `move_back`, `move_left`, `move_right`) require an
+explicit JSON payload such as `{"speed":0.2}` with 0 < speed <= 0.4. A plain
+`1` trigger is rejected. Publish commands without the retain flag.
 
 Commands that move the mower physically (`move_forward`, `move_back`,
 `move_left`, `move_right`, `leave_dock`) are intended for diagnostic nudges
