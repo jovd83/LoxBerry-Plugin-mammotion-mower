@@ -230,6 +230,9 @@ Retained commands that the broker repeats after a (re)connect are dropped, too,
 so an old `start_task` cannot move the mower again.
 Since 1.1.0, nudges supply the speed required by PyMammotion. Plain `1` triggers
 are rejected for nudges; configure the explicit JSON payload deliberately.
+MQTT actions use the client's user priority, so a running map or task sync
+cannot silently delay them in the background queue. Transport failures are
+logged; successful dispatch does not prove that a physical mower acted.
 
 ### Mow only some zones
 
@@ -270,6 +273,7 @@ Input and Virtual Output mapping examples.
 | `SyntaxError: f-string: unmatched '('` in stderr | Plugin venv is using Python 3.11 instead of the bundled standalone 3.13. Run `rm -rf /opt/loxberry/data/plugins/mammotion-mower/venv /opt/loxberry/data/plugins/mammotion-mower/python-standalone` then `bash /opt/loxberry/data/system/install/mammotion-mower/postinstall.sh` to rebuild. |
 | Postinstall download fails behind a proxy | Set `https_proxy` in `/etc/environment` before installing, or manually drop a python-build-standalone tarball into `/opt/loxberry/data/plugins/mammotion-mower/python-standalone/` and extract |
 | Cloud login fails immediately | Wrong email/password, or the same account is logged into the phone app. Switch to a shared secondary account. |
+| Internet is unavailable when LoxBerry starts | The daemon continues retrying network faults with increasing waits capped at five minutes. Errors are visible on MQTT after six failures and clear after login. Wrong passwords are never automatically retried; other server refusals stop after six attempts. |
 | *Account or password mismatch* with **valid** credentials (works in the phone app) | Mammotion's server rejected the `App-Version` fingerprint, not the password. Open the plugin page → *Diagnostics* → set **App-Version fingerprint** to the latest [Mammotion-HA release tag](https://github.com/mikey0000/Mammotion-HA/releases) (e.g. `0.5.47`, without the leading `v`) and Save. Background: PyMammotion sends `App-Version: HA,2.<value>`; Mammotion's server only accepts strings that look like an official Mammotion-HA build. See [PyMammotion #137](https://github.com/mikey0000/PyMammotion/issues/137). |
 | MQTT topics not visible in MQTT Gateway | Confirm *Auto-register* is on. Otherwise add `mammotion/#` manually in MQTT Gateway → *Subscriptions*. |
 | No values in Loxone | MQTT Gateway → *Incoming Overview* must show the topics. Then convert each to a Virtual Input with the exact name shown. |

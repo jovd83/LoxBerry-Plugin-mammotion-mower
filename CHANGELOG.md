@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.1.0] - 2026-12-31
+## [1.1.0] - 2027-01-01
 
 ### Added
 - Start a saved Mammotion task by name or plan ID with `start_saved_task`,
@@ -52,6 +52,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   retained commands (#10).
 - Read mower availability from the cloud handle and withhold unreported
   default zero values (#11).
+- Dispatch MQTT actions with PyMammotion's user priority, so pause and saved
+  tasks do not wait behind sync operations or expire in the background queue
+  (#14). Transport failures are reported to the plugin log.
+- Keep retrying startup connectivity failures with backoff capped at five
+  minutes, while wrong passwords still stop immediately and other server
+  refusals remain limited to six attempts (#15).
+- Validate the Python executable and exact plugin script argument before
+  reporting or stopping a PID. Recheck identity before subsequent signals;
+  stale pidfiles cannot block startup or stop unrelated processes (#16).
+- Start the MQTT test broker in its localhost-only default mode, avoiding
+  Ubuntu AppArmor restrictions on temporary config files (#13). Treat a
+  terminated zombie as stopped in the Docker wrapper regression test.
 
 ### Thanks
 - @jurajs5 for requesting zone selection (#1).
@@ -60,7 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - @cdanne, @Mathizze1981 and @mibahomethings for reporting and investigating
   the architecture failure (#3, #4).
 - @stefan01220 (Stefan Regenfelder) for the investigated fixes and tests in
-  #6 through #12, and the 32-bit ARM investigation in #2.
+  #6 through #16, additional ARM64/Debian validation, and the 32-bit ARM
+  investigation in #2.
 
 ## [1.0.2] - 2026-06-02
 

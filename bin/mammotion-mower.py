@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import itertools
 import json
 import logging
 import math
@@ -564,6 +565,18 @@ def _saved_tasks(client_pm: Any, device_name: str) -> dict[str, Any]:
     return _coalesce(handle, "snapshot", "raw", "map", "plan") or {}
 
 
+async def send_direct(client_pm: Any, device_name: str, key: str, **kwargs: Any) -> None:
+    """Send a command of the user to the mower at once.
+
+    With the default priority the command waits in the queue of PyMammotion
+    until a running map or task sync is over, and is dropped without a message
+    after two minutes. "pause" must neither wait nor get lost.
+    """
+    from pymammotion.messaging.command_queue import Priority
+
+    await client_pm.send_command_with_args(device_name, key, priority=Priority.USER, **kwargs)
+
+
 async def sync_tasks(client_pm: Any, device_name: str) -> None:
     """Ask the mower for its saved tasks. They arrive later, in the background."""
     try:
@@ -622,7 +635,7 @@ async def start_saved_task(client_pm: Any, device_name: str, wanted: str) -> Non
             log.error("%s has no saved task %r. Known tasks: %s", device_name, wanted, known or "none")
             return
         log.info("Starting saved task %r on %s", wanted, device_name)
-        await client_pm.send_command_with_args(device_name, "single_schedule", plan_id=plan_id)
+        await send_direct(client_pm, device_name, "single_schedule", plan_id=plan_id)
     except Exception as e:  # noqa: BLE001
         log.error("Command start_saved_task %r failed for %s: %s", wanted, device_name, e)
 
@@ -654,7 +667,7 @@ async def handle_command(
         if pm_cmd in CLIENT_METHODS:
             await getattr(client_pm, pm_cmd)(device_name, **kwargs)
         else:
-            await client_pm.send_command_with_args(device_name, pm_cmd, **kwargs)
+            await send_direct(client_pm, device_name, pm_cmd, **kwargs)
     except Exception as e:  # noqa: BLE001
         log.error("Command %s failed for %s: %s", command_name, device_name, e)
 
@@ -678,6 +691,7 @@ async def amain() -> int:
 
     try:
         from pymammotion.client import MammotionClient
+        from pymammotion.transport.base import is_transient_network_error
     except ImportError as e:
         log.error(
             "PyMammotion could not be imported: %s. Repair the plugin venv with: "
@@ -751,13 +765,16 @@ async def amain() -> int:
         except (NotImplementedError, RuntimeError):
             signal.signal(sig, _signal_stop)
 
-    # ----- login + device discovery, with bounded retries -----
+    # ----- login + device discovery -----
     # Auth errors do NOT retry — repeated wrong-password attempts will
     # escalate Mammotion's anti-bruteforce lockout and lock out the account.
-    # Network/server errors retry with bounded exponential backoff.
+    # Other answers of the server retry with bounded exponential backoff.
+    # Without a network there is no such limit: after a power failure LoxBerry
+    # is often up long before the router, and nothing else restarts the daemon.
     delay = 5.0
+    refused = 0
     login_ok = False
-    for attempt in range(1, 7):
+    for attempt in itertools.count(1):
         try:
             log.info("Logging in to Mammotion cloud as %s (attempt %d)", cfg["account_email"], attempt)
             await pm.login_and_initiate_cloud(cfg["account_email"], cfg["account_password"])
@@ -778,9 +795,13 @@ async def amain() -> int:
                 mqtt_client.disconnect()
                 return 0  # soft-exit so wrapper sees a clean stop, not a crash loop
             log.error("Cloud login failed (transient): %s", msg)
-            if attempt == 6 or stop_event.is_set():
+            if not is_transient_network_error(e):
+                refused += 1
+            give_up = refused == 6 or stop_event.is_set()
+            if give_up or attempt >= 6:
                 mqtt_client.publish(f"{prefix}/_status", "error", retain=True)
                 mqtt_client.publish(f"{prefix}/_last_error", msg[:240], retain=True)
+            if give_up:
                 mqtt_client.loop_stop()
                 mqtt_client.disconnect()
                 return 0  # soft-exit on exhausted transient retries — pidfile cleaned by atexit

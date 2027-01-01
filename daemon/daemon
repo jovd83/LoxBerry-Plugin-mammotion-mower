@@ -61,8 +61,23 @@ fi
 mkdir -p "$LOGDIR"
 chown "$DAEMON_USER:$DAEMON_USER" "$LOGDIR" 2>/dev/null || true
 
+is_daemon_pid() {
+    local pid="${1:-}" executable script
+    # PID existence alone is insufficient after a restart or PID reuse.
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] && [ "$pid" -gt 1 ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    {
+        IFS= read -r -d '' executable || return 1
+        IFS= read -r -d '' script || return 1
+    } 2>/dev/null <"/proc/$pid/cmdline" || return 1
+    [[ "${executable##*/}" =~ ^python([0-9]+(\.[0-9]+)*)?$ ]] \
+        && [ "$script" = "$DAEMON_PATH" ]
+}
+
 is_running() {
-    [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+    local pid
+    pid="$(cat "$PIDFILE" 2>/dev/null)" || return 1
+    is_daemon_pid "$pid"
 }
 
 start_daemon() {
@@ -121,18 +136,20 @@ stop_daemon() {
         return 0
     fi
     PID="$(cat "$PIDFILE" 2>/dev/null || true)"
-    if [ -n "${PID:-}" ] && kill -0 "$PID" 2>/dev/null; then
+    if is_daemon_pid "$PID"; then
         echo "Stopping $BASENAME daemon (PID $PID)..."
         kill "$PID" 2>/dev/null || true
         for _ in 1 2 3 4 5 6 7 8 9 10; do
-            if ! kill -0 "$PID" 2>/dev/null; then
+            if ! is_daemon_pid "$PID"; then
                 rm -f "$PIDFILE"
                 return 0
             fi
             sleep 1
         done
         echo "$BASENAME did not stop within 10 seconds; sending SIGKILL." >&2
-        kill -9 "$PID" 2>/dev/null || true
+        if is_daemon_pid "$PID"; then
+            kill -9 "$PID" 2>/dev/null || true
+        fi
     fi
     rm -f "$PIDFILE"
 }

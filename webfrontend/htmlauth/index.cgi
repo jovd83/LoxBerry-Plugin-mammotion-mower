@@ -142,7 +142,17 @@ sub _last_failure_line {
 if (-f $pidfile) {
     my $pid = do { local (@ARGV, $/) = $pidfile; <> };
     chomp $pid if defined $pid;
-    if ($pid && kill(0, $pid)) {
+    my $cmdline = "";
+    if (defined $pid && $pid =~ /^[1-9][0-9]*$/ && open(my $fh, "<", "/proc/$pid/cmdline")) {
+        local $/;
+        $cmdline = <$fh> // "";
+        close $fh;
+    }
+    my @argv = split /\0/, $cmdline;
+    my $is_plugin = @argv >= 2
+        && $argv[0] =~ m{(?:^|/)python(?:[0-9]+(?:\.[0-9]+)*)?$}
+        && $argv[1] eq "$lbpbindir/mammotion-mower.py";
+    if ($is_plugin && kill(0, $pid)) {
         $daemon_state   = "running (PID $pid)";
         $daemon_running = 1;
     } else {

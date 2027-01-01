@@ -1,8 +1,8 @@
-# Version 1.1.0 verification — 2026-12-31
+# Version 1.1.0 verification — updated 2027-01-01
 
 ## Scope and reproduction
 
-Reviewed issues #1–#4 and Stefan Regenfelder's proposed fixes #6–#12.
+Reviewed issues #1–#4 and Stefan Regenfelder's proposed fixes #6–#16.
 The separate web redesign in #5 is outside this maintenance release.
 Reused and credited Stefan's patches, then added installation, task selection,
 process matching and command-adapter corrections found during verification.
@@ -23,7 +23,7 @@ container `mammotion-loxberry-test`, Debian 12. Apache was started directly;
 tests launch their own local Mosquitto instances. No host mounts or privileged
 container access were required.
 
-- 36 tests pass on Python 3.13 with the real PyMammotion
+- 45 tests pass on Python 3.13 with the real PyMammotion
   `0.12.0+loxberry.1` local build and Paho MQTT. This includes the original
   27 regressions plus headless JSON, bundled-artifact integrity and portable
   archive checks. Stored wheel members, fixed POSIX metadata and LF-normalized
@@ -39,6 +39,16 @@ container access were required.
 - Lifecycle tests preserve settings and mode 0600, restart an enabled plugin,
   remove the private backup, and stop only the intended instance without its
   pidfile, including when invoked through a `python` executable.
+- New feedback: real-client tests reproduced delayed pause/saved tasks behind
+  a sync, login tests reproduced failure to recover after six network faults,
+  and wrapper tests reproduced a stale PID being mistaken for the daemon.
+  The integrated fixes pass. Exact executable/script-argument checks reject
+  unrelated Python processes that only carry the script name as data.
+- The Docker zombie-sensitive wrapper check now verifies termination rather
+  than requiring PID 1 to reap an orphan. All 45 tests ran without exclusions
+  in 15.08 seconds. Native Windows: 26 passed, 19 Linux/runtime-specific skips.
+- Mosquitto tests use config-free localhost-only startup as proposed in #13;
+  no AppArmor policy is disabled or changed.
 - Official installer: candidate installs and upgrades; architecture accepted,
   four icons installed, settings and password retained at mode 0600, and the
   actual `MammotionClient` import succeeds. Root-owned dependency artifacts
@@ -54,7 +64,9 @@ container access were required.
 Verdict: pass-with-ambiguities. Authority: installed PyMammotion 0.12.0's
 client signatures and command encoder, plus this repository's MQTT documentation.
 Covered command names, arguments, saved-plan dispatch, callback signatures,
-reconnect subscription and retained-message behavior. There is no authoritative
+reconnect subscription and retained-message behavior, direct user-priority
+dispatch during active sync, and transport-aware startup retry classification.
+There is no authoritative
 Mammotion cloud OpenAPI specification in this repository; cloud interoperability
 and actual mower behavior remain unverified.
 

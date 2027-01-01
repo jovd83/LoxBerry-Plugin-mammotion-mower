@@ -51,7 +51,7 @@ the client imports with the vulnerable backends absent. It does not patch
 installed third-party files in place or fake package metadata to keep unsafe
 code hidden from the scanner.
 
-36 tests pass, including the original command/lifecycle/MQTT suite, Unicode and
+45 tests pass, including the original command/lifecycle/MQTT suite, Unicode and
 alias JSON round trips, integer map keys, partial property messages, imports
 of all migrated model modules, wheel metadata/provenance, every RECORD hash and
 portable archive metadata. The wheel uses stored members to avoid zlib-version
